@@ -1,6 +1,18 @@
 // ---------------------------------------------------------------------------
 // RabbitMQ Connection & Channel Manager
 // ---------------------------------------------------------------------------
+// Topology aligned to production order-status-notifications-api v1.1.3
+//
+//   Exchange : wwt.order.milestone.change   (topic, durable)
+//   Queue    : wwt.order-status-notifications-api.order.status.change
+//              (quorum, durable)
+//   DLX      : wwt.order.milestone.change.dlx  (fanout)
+//   DLQ      : wwt.order.milestone.change.dead
+//
+// Routing keys (published by simulator):
+//   SO_LINE.<MILESTONE_CODE>.<orderId>
+//   e.g. SO_LINE.PO_RECEIVED.ORD-1234
+// ---------------------------------------------------------------------------
 
 import amqplib from "amqplib";
 import type { Channel } from "amqplib";
@@ -8,96 +20,126 @@ import {
   EXCHANGE_NAME,
   QUEUE_ALL,
   QUEUE_EXCEPTIONS,
-  ROUTING_KEY_PREFIX,
   EXCEPTION_STATUSES,
-  OrderEvent,
 } from "./types";
 
 const RABBITMQ_URL = process.env.RABBITMQ_URL ?? "amqp://tbx_user:tbx_pass@localhost:5672/tbx";
-const DLX_NAME     = "tbx.events.dlx";
-const DLQ_NAME     = "tbx.events.dead";
+const DLX_NAME     = "wwt.order.milestone.change.dlx";
+const DLQ_NAME     = "wwt.order.milestone.change.dead";
 
 let connModel: Awaited<ReturnType<typeof amqplib.connect>> | null = null;
 let channel: Channel | null = null;
 
-/**
- * Connect to RabbitMQ, declare the topic exchange, and bind queues.
- * Retries up to `maxRetries` times with exponential back-off.
- */
+// ---------------------------------------------------------------------------
+// Connect — exponential back-off retry
+// ---------------------------------------------------------------------------
+
 export async function connect(maxRetries = 10): Promise<Channel> {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       console.log(`[rabbitmq] Connecting (attempt ${attempt}/${maxRetries})...`);
       connModel = await amqplib.connect(RABBITMQ_URL);
-      const ch = await connModel.createChannel();
-      channel = ch;
-
-      // Declare a topic exchange so consumers can filter by routing key
-      await ch.assertExchange(EXCHANGE_NAME, "topic", { durable: true });
-
-      // Dead-letter exchange and queue — receives messages rejected by nack
-      await ch.assertExchange(DLX_NAME, "fanout", { durable: true });
-      await ch.assertQueue(DLQ_NAME, { durable: true });
-      await ch.bindQueue(DLQ_NAME, DLX_NAME, "");
-
-      // Queue that receives ALL events (routes failures to DLX instead of dropping)
-      await ch.assertQueue(QUEUE_ALL, {
-        durable: true,
-        arguments: { "x-dead-letter-exchange": DLX_NAME },
-      });
-      await ch.bindQueue(QUEUE_ALL, EXCHANGE_NAME, `${ROUTING_KEY_PREFIX}.#`);
-
-      // Queue that receives exception events (one binding per exception status)
-      await ch.assertQueue(QUEUE_EXCEPTIONS, { durable: true });
-      for (const status of EXCEPTION_STATUSES) {
-        await ch.bindQueue(QUEUE_EXCEPTIONS, EXCHANGE_NAME, `${ROUTING_KEY_PREFIX}.${status}`);
-      }
-
-      console.log("[rabbitmq] Connected and topology ready.");
+      const ch  = await connModel.createChannel();
+      channel   = ch;
+      await setupTopology(ch);
+      console.log("[rabbitmq] Connected — production topology ready.");
       return ch;
     } catch (err) {
       console.error(`[rabbitmq] Attempt ${attempt} failed:`, (err as Error).message);
       if (attempt === maxRetries) throw err;
-      const delay = Math.min(1000 * 2 ** attempt, 30_000);
+      const delay = Math.min(1_000 * 2 ** attempt, 30_000);
       await new Promise((r) => setTimeout(r, delay));
     }
   }
   throw new Error("Unreachable");
 }
 
-/** Publish an OrderEvent to the topic exchange. */
-export async function publishEvent(event: OrderEvent): Promise<void> {
-  if (!channel) throw new Error("RabbitMQ channel not initialized. Call connect() first.");
-  const routingKey = `${ROUTING_KEY_PREFIX}.${event.status}`;
-  const payload = Buffer.from(JSON.stringify(event));
-  channel.publish(EXCHANGE_NAME, routingKey, payload, {
-    persistent: true,
+// ---------------------------------------------------------------------------
+// Topology — mirrors production order-status-notifications-api
+// ---------------------------------------------------------------------------
+
+async function setupTopology(ch: Channel): Promise<void> {
+  // Dead-letter exchange and queue
+  await ch.assertExchange(DLX_NAME, "fanout", { durable: true });
+  await ch.assertQueue(DLQ_NAME, { durable: true });
+  await ch.bindQueue(DLQ_NAME, DLX_NAME, "");
+
+  // Production topic exchange
+  await ch.assertExchange(EXCHANGE_NAME, "topic", { durable: true });
+
+  // Production main queue — quorum type (RabbitMQ 3.8+)
+  await ch.assertQueue(QUEUE_ALL, {
+    durable: true,
+    arguments: {
+      "x-queue-type":           "quorum",
+      "x-dead-letter-exchange": DLX_NAME,
+    },
+  });
+
+  // Bind to all SO_LINE and SO_LINE_ID patterns.
+  // Covers full simulator range and aligns with production bindings:
+  //   SO_LINE.PO_RECEIVED.#  |  SO_LINE.PO_PARTIAL.#
+  //   SO_LINE_ID.PO_PARTIAL.# | SO_LINE_ID.PO_RECEIVED.#
+  await ch.bindQueue(QUEUE_ALL, EXCHANGE_NAME, "SO_LINE.#");
+  await ch.bindQueue(QUEUE_ALL, EXCHANGE_NAME, "SO_LINE_ID.#");
+
+  // Local debug queue for exception events
+  await ch.assertQueue(QUEUE_EXCEPTIONS, { durable: true });
+  for (const status of EXCEPTION_STATUSES) {
+    await ch.bindQueue(QUEUE_EXCEPTIONS, EXCHANGE_NAME, `SO_LINE.${status}.#`);
+  }
+
+  console.log(`[rabbitmq] Exchange : ${EXCHANGE_NAME}`);
+  console.log(`[rabbitmq] Queue    : ${QUEUE_ALL}`);
+}
+
+// ---------------------------------------------------------------------------
+// Publish
+// ---------------------------------------------------------------------------
+
+/**
+ * Publish a payload to the production exchange with an explicit routing key.
+ *
+ * @param routingKey  Production-style key, e.g. "SO_LINE.PO_RECEIVED.ORD-1234"
+ * @param payload     Serialisable object (OrderEvent or Events API message)
+ */
+export async function publishEvent(routingKey: string, payload: object): Promise<void> {
+  if (!channel) throw new Error("[rabbitmq] Channel not initialised — call connect() first.");
+  const body = Buffer.from(JSON.stringify(payload));
+  channel.publish(EXCHANGE_NAME, routingKey, body, {
+    persistent:  true,
     contentType: "application/json",
-    timestamp: Date.now(),
-    messageId: event.eventId,
+    messageId:   (payload as any).eventId,
+    timestamp:   Date.now(),
   });
 }
 
-/** Subscribe to a queue, invoking `handler` for each message. */
+// ---------------------------------------------------------------------------
+// Subscribe
+// ---------------------------------------------------------------------------
+
 export async function subscribe(
   queue: string,
-  handler: (event: OrderEvent) => void | Promise<void>
+  handler: (msg: object) => void | Promise<void>
 ): Promise<void> {
-  if (!channel) throw new Error("RabbitMQ channel not initialized. Call connect() first.");
+  if (!channel) throw new Error("[rabbitmq] Channel not initialised — call connect() first.");
   await channel.consume(queue, async (msg) => {
     if (!msg) return;
     try {
-      const event: OrderEvent = JSON.parse(msg.content.toString());
-      await handler(event);
+      const content = JSON.parse(msg.content.toString());
+      await handler(content);
       channel!.ack(msg);
     } catch (err) {
       console.error("[rabbitmq] Message processing failed:", err);
-      channel!.nack(msg, false, false);
+      channel!.nack(msg, false, false); // route to DLQ
     }
   });
 }
 
-/** Graceful shutdown. */
+// ---------------------------------------------------------------------------
+// Disconnect
+// ---------------------------------------------------------------------------
+
 export async function disconnect(): Promise<void> {
   try {
     await channel?.close();

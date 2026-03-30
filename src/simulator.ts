@@ -18,9 +18,10 @@ import { connect, publishEvent, disconnect } from "./rabbitmq";
 import {
   OrderStatus,
   HAPPY_PATH,
-  EXCEPTION_STATUSES,
   OrderEvent,
   LineItem,
+  STATUS_TO_MILESTONE,
+  buildRoutingKey,
 } from "./types";
 
 // --- Configuration ---------------------------------------------------------
@@ -136,13 +137,14 @@ function baseEvent(
   lineItems: LineItem[]
 ): OrderEvent {
   return {
-    eventId:      uuid(),
+    eventId:       uuid(),
     orderId,
     status,
-    timestamp:    new Date().toISOString(),
-    source:       SOURCE,
-    customerId:   customer.id,
-    customerName: customer.name,
+    milestoneCode: STATUS_TO_MILESTONE[status],
+    timestamp:     new Date().toISOString(),
+    source:        SOURCE,
+    customerId:    customer.id,
+    customerName:  customer.name,
     lineItems,
     metadata: {
       simulatedAt: new Date().toISOString(),
@@ -298,8 +300,8 @@ async function runSimulation(): Promise<void> {
     const exception = tryException(order.stepIndex);
     if (exception) {
       const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+      await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
+      console.log(`[event] ${order.orderId}  ${exception}  (${evt.milestoneCode})  "${evt.exceptionDetail}"`);
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -308,16 +310,16 @@ async function runSimulation(): Promise<void> {
     // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
     if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
       const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
-      await publishEvent(dateEvt);
-      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+      await publishEvent(buildRoutingKey(dateEvt.milestoneCode, dateEvt.orderId), dateEvt);
+      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)  key=SO_LINE.${dateEvt.milestoneCode}.${dateEvt.orderId}`);
       await sleep(INTERVAL_MS);
     }
 
     // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
     if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
       const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
+      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.milestoneCode})  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -325,8 +327,8 @@ async function runSimulation(): Promise<void> {
 
     // --- Normal happy-path progression -------------------------------------
     const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
-    await publishEvent(evt);
-    console.log(`[event] ${order.orderId}  ${status}`);
+    await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
+    console.log(`[event] ${order.orderId}  ${status}  (${evt.milestoneCode})`);
 
     order.stepIndex++;
     if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
