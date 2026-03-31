@@ -2,9 +2,9 @@
 
 Proof-of-concept simulation of the TBX order lifecycle event pipeline. Generates
 realistic order events, publishes them through RabbitMQ, and exposes them via a
-REST API for consumption by downstream systems such as Power Automate -- mirroring
-the future-state architecture where TBX/Oracle ERP emits events through a message
-broker for downstream consumers including SharePoint and email notifications.
+REST API aligned to the production **order-status-notifications-api v1.1.3** —
+allowing downstream consumers such as Power Automate to integrate against the
+simulator exactly as they would against the real system.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and release notes.
 
@@ -24,18 +24,21 @@ Barry Hammon and the AT&T discovery docs, architecture files, and technical spec
 
 ### Core Milestone Events (real-time)
 
-| Event | Timing | Payload Highlights |
-|---|---|---|
-| `BOOKED` | Real-time | Full order metadata: PO number, quote number, customer info, line items, order total |
-| `SHIPPED` | Real-time | Tracking number, carrier, serial numbers, estimated ship date, estimated delivery date |
-| `RECEIVED` | Real-time | Receipt date, received quantity, confirmed quantity |
-| `PARTIALLY_RECEIVED` | Real-time | Receipt date, partial received quantity vs confirmed total |
+| Simulator Status    | Production Milestone Code | Customer Stage Name  | Payload Highlights |
+|---------------------|--------------------------|----------------------|--------------------|
+| `BOOKED`            | `BOOKED`                 | `booked`             | PO number, quote number, customer info, line items, order total |
+| `SHIPPED`           | `SHIPPED`                | `shipped`            | Tracking number, carrier, serial numbers, estimated ship/delivery dates |
+| `RECEIVED`          | `PO_RECEIVED`            | `fully-received`     | Receipt date, received quantity, confirmed quantity |
+| `PARTIALLY_RECEIVED`| `PO_PARTIAL`             | `partially-received` | Receipt date, partial received quantity vs confirmed total |
 
 ### Digest Batch Event (6-hour intervals)
 
-| Event | Timing | Payload Highlights |
-|---|---|---|
-| `DATE_CHANGE` | 6-hour digest | Previous/new estimated ship date, previous/new estimated arrival date |
+| Simulator Status | Production Milestone Code | Customer Stage Name | Payload Highlights |
+|------------------|--------------------------|---------------------|--------------------|
+| `DATE_CHANGE`    | `DATE_CHANGE`            | `date-change`       | Previous/new estimated ship date, previous/new estimated arrival date |
+
+> DATE_CHANGE events are **batched** — they are not pushed to Power Automate individually.
+> Call `POST /sales-order-update` to process any accumulated DATE_CHANGE events as a batch.
 
 ### Exception Events
 
@@ -67,7 +70,7 @@ BOOKED ──[DATE_CHANGE?]──> SHIPPED ──> RECEIVED
 # Clone or navigate to this directory
 cd tbx-event-simulator
 
-# Start everything (RabbitMQ + Simulator + API)
+# Start everything (RabbitMQ + MongoDB + Simulator + API)
 docker compose up --build
 
 # In another terminal, query the API
@@ -86,6 +89,9 @@ docker compose up rabbitmq mongodb -d
 # Install dependencies
 npm install
 
+# Copy and configure environment
+cp .env.example .env
+
 # Run simulator and API concurrently
 npm run dev:all
 
@@ -94,42 +100,148 @@ npm run dev:simulator
 npm run dev:api
 ```
 
+---
+
 ## API Endpoints
 
-| Method | Path                          | Description                          |
-|--------|-------------------------------|--------------------------------------|
-| GET    | `/health`                     | Service health and counts            |
-| GET    | `/api/events`                 | List events (filterable)             |
-| GET    | `/api/events/{eventId}`       | Single event by ID                   |
-| GET    | `/api/orders`                 | List orders (filterable)             |
-| GET    | `/api/orders/{orderId}`       | Single order with event history      |
-| GET    | `/api/orders/{orderId}/events`| Events for a specific order          |
-| GET    | `/api/stats`                  | Aggregate statistics                 |
+### Production Endpoints
+Aligned to `order-status-notifications-api v1.1.3`.
 
-> **Note:** `{eventId}` and `{orderId}` are placeholders — replace with the actual ID value.
-> Example: `GET /api/events/3f2a1b4c-...` or `GET /api/orders/ORD-1773773838793-0001`
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST`   | `/sales-order-update`                        | Batch-process all unprocessed `DATE_CHANGE` events; creates `OrderDetail` and `Subscriber` records; fires `EventsApiOrderChangeMessage` webhook per subscriber |
+| `POST`   | `/sales-order-update/customer-ready`         | Process a customer-ready status update; publishes to RabbitMQ and fires `EventsApiCustomerReadyMessage` webhook |
+| `GET`    | `/export-order-changes/:batchId`             | Download an Excel workbook (`.xlsx`) of all order line date changes for the given batch |
+| `POST`   | `/export-order`                              | Trigger export email delivery via webhook (`EventsApiExportMessage`) |
+| `GET`    | `/caches/stores/:partnerGroupId`             | Retrieve cached store list for a partner group |
+| `GET`    | `/caches/storesByOrder/:headerId`            | Retrieve store and order details by order header ID |
+| `DELETE` | `/caches`                                    | Clear all partner/store caches |
+| `DELETE` | `/caches/stores/:partnerGroupId`             | Clear cache for a specific partner group (supports prefix matching) |
+| `POST`   | `/test-notifications/notifications/:id`      | Fire a test notification — `:id` is `PO_PARTIAL`, `PO_RECEIVED`, or `SHIPPED` |
 
-### Query Parameters
+**`POST /sales-order-update/customer-ready` body:**
+```json
+{
+  "woHeaderId": 12345,
+  "headerId":   67890,
+  "status":     "Customer Ready",
+  "source":     "legacy"
+}
+```
 
-Events and orders endpoints support:
+**`POST /export-order` body:**
+```json
+{ "userId": 1001, "attachmentId": "abc-123", "storeBrand": "telcobuy" }
+```
 
-- `?status=BOOKED` -- filter by status (valid values: `BOOKED`, `SHIPPED`, `RECEIVED`, `PARTIALLY_RECEIVED`, `DATE_CHANGE`, `PAYMENT_FAILED`, `OUT_OF_STOCK`, `SHIPPING_DELAYED`, `ADDRESS_INVALID`, `SYSTEM_ERROR`)
-- `?customerId=CUST-1001` -- filter by customer
-- `?orderId=ORD-...` -- filter events by order (events endpoint only)
-- `?limit=50&offset=0` -- pagination
+**`POST /test-notifications/notifications/:id` body:**
+```json
+{ "headerId": 27194455 }
+```
 
-## RabbitMQ Management
+---
 
+### Simulator Debug Endpoints
+
+| Method | Path                           | Description                          |
+|--------|--------------------------------|--------------------------------------|
+| `GET`  | `/health`                      | Service health and event/order counts |
+| `GET`  | `/api/events`                  | List events (filterable, paginated)  |
+| `GET`  | `/api/events/:eventId`         | Single event by ID                   |
+| `GET`  | `/api/orders`                  | List orders (filterable, paginated)  |
+| `GET`  | `/api/orders/:orderId`         | Single order with full event history |
+| `GET`  | `/api/orders/:orderId/events`  | All events for a specific order      |
+| `GET`  | `/api/stats`                   | Aggregate statistics                 |
+
+### Query Parameters (debug endpoints)
+
+- `?status=BOOKED` — filter by simulator status
+- `?customerId=CUST-1001` — filter by customer
+- `?orderId=ORD-...` — filter events by order (events endpoint only)
+- `?limit=50&offset=0` — pagination (max limit: 500)
+
+---
+
+## Webhook Payload Shapes
+
+The API pushes different payload shapes to Power Automate depending on the trigger,
+mirroring the production Events API message contract.
+
+### Milestone event (BOOKED, SHIPPED, RECEIVED, PARTIALLY_RECEIVED, exceptions)
+Fired immediately on RabbitMQ ingestion.
+```json
+{
+  "id":                "ORD-1234",
+  "customerPoNumber":  "PO-ATT-482910",
+  "sourceSystemEvent": "PO_RECEIVED",
+  "orderStatus":       "fully-received",
+  "storeId":           1,
+  "sellerName":        "AT&T TBX",
+  "emailSettings":     { "brand": "telcobuy" },
+  "targetUsers":       { "restrictToProfiles": [] }
+}
+```
+
+### Date-change batch (via `POST /sales-order-update`)
+Fired once per subscriber per batch.
+```json
+{
+  "sellerName":    "AT&T TBX",
+  "link":          "http://localhost:3001/export-order-changes/<batchId>",
+  "targetUsers":   { "recipientIds": [1001] },
+  "emailSettings": { "brand": "telcobuy" }
+}
+```
+
+### Customer-ready (via `POST /sales-order-update/customer-ready`)
+```json
+{
+  "id":               "ORD-1234",
+  "customerPoNumber": "PO-ATT-482910",
+  "headerId":         67890,
+  "woHeaderId":       12345,
+  "status":           "Customer Ready",
+  "storeId":          1,
+  "emailSettings":    { "brand": "telcobuy" },
+  "targetUsers":      { "restrictToProfiles": [] }
+}
+```
+
+---
+
+## RabbitMQ
+
+### Management UI
 - **URL:** http://localhost:15672
-- **Username:** `tbx_user`
-- **Password:** `tbx_pass`
+- **Username:** `tbx_user`  **Password:** `tbx_pass`
 
-### Topology
+### Topology (aligned to production)
 
-- **Exchange:** `tbx.events` (topic)
-- **Queue:** `tbx.events.all` -- receives all events (bound to `order.#`)
-- **Queue:** `tbx.events.exceptions` -- receives exception events only (bound to each exception routing key)
-- **Routing keys:** `order.BOOKED`, `order.SHIPPED`, `order.RECEIVED`, `order.PARTIALLY_RECEIVED`, `order.DATE_CHANGE`, `order.PAYMENT_FAILED`, `order.OUT_OF_STOCK`, `order.SHIPPING_DELAYED`, `order.ADDRESS_INVALID`, `order.SYSTEM_ERROR`
+| Component | Value |
+|-----------|-------|
+| Exchange  | `wwt.order.milestone.change` (topic, durable) |
+| Main queue | `wwt.order-status-notifications-api.order.status.change` (quorum) |
+| Exceptions queue | `wwt.order.status.exceptions` (local debug) |
+| DLX | `wwt.order.milestone.change.dlx` (fanout) |
+| DLQ | `wwt.order.milestone.change.dead` |
+| Queue bindings | `SO_LINE.#` and `SO_LINE_ID.#` |
+
+### Routing key format
+
+```
+SO_LINE.<MILESTONE_CODE>.<orderId>
+```
+
+Examples:
+
+| Simulator Status    | Routing Key |
+|---------------------|-------------|
+| `BOOKED`            | `SO_LINE.BOOKED.ORD-1234` |
+| `SHIPPED`           | `SO_LINE.SHIPPED.ORD-1234` |
+| `RECEIVED`          | `SO_LINE.PO_RECEIVED.ORD-1234` |
+| `PARTIALLY_RECEIVED`| `SO_LINE.PO_PARTIAL.ORD-1234` |
+| `DATE_CHANGE`       | `SO_LINE.DATE_CHANGE.ORD-1234` |
+| `PAYMENT_FAILED`    | `SO_LINE.PAYMENT_FAILED.ORD-1234` |
 
 ### Why the queue appears empty
 
@@ -138,74 +250,91 @@ normal operation. This is expected. To inspect messages mid-flight:
 
 1. Stop the API (`Ctrl+C` or stop the `tbx-api` container)
 2. Run the simulator only: `npm run dev:simulator`
-3. Open **http://localhost:15672** → **Queues** → `tbx.events.all` → **Get Messages**
+3. Open **http://localhost:15672** → **Queues** → select the queue → **Get Messages**
 
-To monitor live message rates without stopping the API:
-- Go to **Queues** → `tbx.events.all` → view the **Message rates** graph
+---
 
 ## MongoDB
 
-Events are persisted to MongoDB so they survive API restarts. The API rebuilds its
-in-memory order cache from MongoDB on startup.
+Events are persisted to MongoDB so they survive API restarts.
 
 - **Container:** `tbx-mongodb`
 - **Port:** `27017`
-- **Database:** `tbx`
-- **Collection:** `orderevents`
+- **Database:** `orderStatusNotifications`
 
-### Querying persisted events with mongosh
+### Collections
+
+| Collection     | Contents |
+|----------------|----------|
+| `orderEvents`  | Simulator `OrderEvent` records (internal tracking) |
+| `orderDetail`  | Production `OrderDetail` documents (batch processing) |
+| `subscriber`   | Simulated subscriber records per batch |
+| `wwtCache`     | Partner/store cache entries (TTL: 24 hours) |
+
+### Querying with mongosh
 
 ```bash
 # Connect to the MongoDB container
 docker exec -it tbx-mongodb mongosh
 
-# Switch to the tbx database
-use tbx
+# Switch to the simulator database
+use orderStatusNotifications
 
-# See all events
-db.orderevents.find().pretty()
+# All order events
+db.orderEvents.find().pretty()
 
-# Count total events
-db.orderevents.countDocuments()
+# Filter by milestone code
+db.orderEvents.find({ milestoneCode: "PO_RECEIVED" }).pretty()
 
 # Filter by status
-db.orderevents.find({ status: "BOOKED" }).pretty()
+db.orderEvents.find({ status: "SHIPPED" }).pretty()
 
-# Filter by orderId
-db.orderevents.find({ orderId: "ORD-1773773838793-0001" }).pretty()
+# All order detail batches
+db.orderDetail.find().pretty()
 
-# Filter by customerId
-db.orderevents.find({ customerId: "CUST-1001" }).pretty()
+# All subscriber records
+db.subscriber.find().pretty()
 
-# Exit
+# Cache entries
+db.wwtCache.find().pretty()
+
 exit
 ```
 
-> **Tip:** You can also use **MongoDB Compass** (free GUI) to browse the data visually.
+> **Tip:** Use **MongoDB Compass** (free GUI) to browse the data visually.
 > Download at https://www.mongodb.com/try/download/compass and connect to `mongodb://localhost:27017`.
+
+---
 
 ## Configuration
 
-Set via environment variables or `.env` file (copy `.env.example`):
+Copy `.env.example` to `.env` and configure as needed.
 
-| Variable                         | Default | Description                                      |
-|----------------------------------|---------|--------------------------------------------------|
-| `RABBITMQ_URL`                   | (see .env.example) | AMQP connection string              |
-| `MONGODB_URL`                    | `mongodb://localhost:27017/tbx` | MongoDB connection string  |
-| `SIMULATOR_ORDER_COUNT`          | 10      | Number of orders to simulate                     |
-| `SIMULATOR_INTERVAL_MS`          | 3000    | Delay between events (ms)                        |
-| `SIMULATOR_EXCEPTION_RATE`       | 0.10    | Probability of an exception per step             |
-| `SIMULATOR_DATE_CHANGE_RATE`     | 0.20    | Probability of a DATE_CHANGE before SHIPPED      |
-| `SIMULATOR_PARTIAL_RECEIVE_RATE` | 0.15    | Probability of PARTIALLY_RECEIVED vs RECEIVED    |
-| `API_PORT`                       | 3001    | REST API listen port                             |
-| `POWER_AUTOMATE_WEBHOOK_URL`     | (blank) | Power Automate HTTP trigger URL — leave blank to disable |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `RABBITMQ_URL` | `amqp://tbx_user:tbx_pass@localhost:5672/tbx` | AMQP connection string |
+| `MONGODB_URL` | `mongodb://localhost:27017/orderStatusNotifications` | MongoDB connection string |
+| `SIMULATOR_ORDER_COUNT` | `10` | Number of orders to simulate |
+| `SIMULATOR_INTERVAL_MS` | `3000` | Delay between events (ms) |
+| `SIMULATOR_EXCEPTION_RATE` | `0.10` | Probability of exception per step |
+| `SIMULATOR_DATE_CHANGE_RATE` | `0.20` | Probability of DATE_CHANGE before SHIPPED |
+| `SIMULATOR_PARTIAL_RECEIVE_RATE` | `0.15` | Probability of PARTIALLY_RECEIVED vs RECEIVED |
+| `API_PORT` | `3001` | REST API listen port |
+| `SELLER_NAME` | `AT&T TBX` | Seller name included in webhook payloads |
+| `SELLER_BRAND` | `telcobuy` | Brand identifier — `telcobuy` or `wwt` |
+| `API_FORWARD_URL` | `http://localhost:3001` | Base URL used to build export links in webhook payloads. Set to your ngrok URL when using Power Automate. |
+| `MANAGE_SUBSCRIPTIONS_URL` | (blank) | Optional link included in `emailSettings` of webhook payloads |
+| `API_KEY` | (blank) | If set, all `/api/*` requests require `x-api-key: <value>` header |
+| `POWER_AUTOMATE_WEBHOOK_URL` | (blank) | Power Automate HTTP trigger URL. Leave blank to disable. |
+
+---
 
 ## Exposing the API Externally with ngrok
 
-By default the API runs on `localhost` and is not reachable from external services
-such as Power Automate. ngrok creates a secure public tunnel to your local port.
+By default the API runs on `localhost` and is not reachable by Power Automate.
+ngrok creates a secure public HTTPS tunnel to your local port.
 
-**ngrok documentation:** https://ngrok.com/docs/getting-started/
+**Documentation:** https://ngrok.com/docs/getting-started/
 
 ### Step 1 — Install ngrok
 
@@ -215,181 +344,109 @@ echo "deb https://ngrok-agent.s3.amazonaws.com buster main" | sudo tee /etc/apt/
 sudo apt-get update && sudo apt-get install -y ngrok
 ```
 
-### Step 2 — Create a free account and authenticate
-
-1. Sign up at **https://dashboard.ngrok.com/signup**
-2. Copy your auth token from **https://dashboard.ngrok.com/get-started/your-authtoken**
-3. Add it to your local ngrok config:
+### Step 2 — Authenticate
 
 ```bash
 ngrok config add-authtoken <YOUR_TOKEN>
 ```
 
-### Step 3 — Start the tunnel
+Get your token at https://dashboard.ngrok.com/get-started/your-authtoken.
 
-Make sure the simulator is already running (`npm run dev:all`), then in a new terminal:
+### Step 3 — Start the tunnel
 
 ```bash
 ngrok http 3001
 ```
 
-You will see output like:
-
-```
-Forwarding  https://abc123.ngrok-free.dev -> http://localhost:3001
-```
-
-The `https://` URL is now publicly accessible.
-
-### Step 4 — Test the tunnel
+Copy the `https://` forwarding URL, then update `.env`:
 
 ```bash
-curl https://<your-ngrok-url>/health
-curl https://<your-ngrok-url>/api/events
-curl https://<your-ngrok-url>/api/orders
-curl https://<your-ngrok-url>/api/stats
+API_FORWARD_URL=https://abc123.ngrok-free.app
+POWER_AUTOMATE_WEBHOOK_URL=https://prod-xx.westus.logic.azure.com/workflows/...
 ```
 
-### Step 5 — Inspect traffic in the ngrok dashboard
+Restart the API. The export links embedded in date-change webhook payloads will now
+point to your public ngrok URL.
 
-ngrok ships with a local web inspector. Open **http://localhost:4040** in your browser
-to see every request that passes through the tunnel — including URL, headers, request
-body, response body, and status code. You can also **replay** any request directly
-from this UI without re-triggering the consumer.
+### Inspect traffic
+
+Open **http://localhost:4040** to see every request through the tunnel, including
+full request/response bodies. You can replay any request directly from this UI.
 
 ---
 
 ## Integrating with Power Automate
 
-The API uses a **webhook push** pattern to trigger your Power Automate flow in real time.
-Every time a new event is ingested from RabbitMQ, the API POSTs to your Power Automate
-HTTP trigger URL — waking the flow up instantly rather than waiting for a poll.
+The API uses a **webhook push** pattern — on each qualifying event it POSTs a
+production-shaped payload to your Power Automate HTTP trigger URL.
 
 ```
-TBX Oracle → RabbitMQ → API ──POST /trigger──▶ Power Automate
-                          │                           │
-                     ngrok tunnel              GET /api/events
-                     (public URL)              via ngrok URL
-                                                      │
-                                          ┌───────────┴───────────┐
-                                          ▼                       ▼
-                                     SharePoint                 Email
+TBX Oracle → RabbitMQ → API ──POST (Events API payload)──▶ Power Automate
+                          │                                        │
+                     ngrok tunnel                      branches on orderStatus
+                     (public URL)                      │
+                                           ┌───────────┴───────────┐
+                                           ▼                       ▼
+                                      SharePoint                 Email
 ```
 
-### Step 1 — Get your Power Automate HTTP trigger URL
+### Power Automate flow trigger
 
-1. Open your flow in Power Automate
-2. Click the **HTTP Request trigger** at the top of the flow
-3. Copy the **HTTP POST URL**
-
-### Step 2 — Add the webhook URL to your .env
-
-```bash
-# .env
-POWER_AUTOMATE_WEBHOOK_URL=https://prod-xx.westus.logic.azure.com/workflows/...
-```
-
-Restart the API after saving:
-```bash
-npm run dev:all
-```
-
-The startup log will confirm the webhook is active:
-```
-  Webhook: https://prod-xx.westus.logic.azure.com/workflows/...
-```
-
-### Step 3 — Add an HTTP action inside your flow (fetch full events)
-
-Your flow wakes up when the API POSTs to it. Inside the flow, add a **HTTP** action
-to fetch the full event list from the API via ngrok:
-
-- **Method:** `GET`
-- **URI:** `https://<your-ngrok-url>/api/events?limit=20`
-
-> Use `?status=` to filter by a specific lifecycle stage, e.g. `?status=BOOKED`, `?status=SHIPPED`, `?status=RECEIVED`.
-
-### Step 4 — Parse the JSON response
-
-1. Add a **Parse JSON** action after the HTTP step
-2. Set **Content** to `Body` from the HTTP step
-3. Click **Generate from sample** and paste the following:
+1. Open your flow and click the **HTTP Request** trigger
+2. Set the request body JSON schema to match the milestone payload shape:
 
 ```json
-[{
-  "eventId": "e1",
-  "orderId": "ORD-1773773838793-0001",
-  "customerId": "CUST-1001",
-  "customerName": "AT&T Corporate HQ",
-  "status": "BOOKED",
-  "timestamp": "2026-03-24T22:32:16.759Z",
-  "source": "TBX-Oracle",
-  "poNumber": "PO-ATT-482910",
-  "quoteNumber": "QT-839201",
-  "orderTotal": 12400.00,
-  "trackingNumber": null,
-  "carrier": null,
-  "receiptDate": null,
-  "receivedQuantity": null,
-  "confirmedQuantity": null,
-  "exceptionDetail": null,
-  "exceptionCode": null,
-  "lineItems": [
-    { "sku": "CSC-ISR4451", "description": "Cisco ISR 4451-X Router", "quantity": 1, "unitPrice": 12400.00 }
-  ],
-  "metadata": { "region": "US-EAST", "simulatedAt": "2026-03-24T22:32:16.759Z" }
-}]
+{
+  "type": "object",
+  "properties": {
+    "id":                { "type": "string" },
+    "customerPoNumber":  { "type": "string" },
+    "sourceSystemEvent": { "type": "string" },
+    "orderStatus":       { "type": "string" },
+    "storeId":           { "type": "integer" },
+    "sellerName":        { "type": "string" },
+    "emailSettings": {
+      "type": "object",
+      "properties": {
+        "brand":                  { "type": "string" },
+        "manageSubscriptionsUrl": { "type": "string" }
+      }
+    },
+    "targetUsers": {
+      "type": "object",
+      "properties": {
+        "restrictToProfiles": { "type": "array" }
+      }
+    }
+  }
+}
 ```
 
-### Step 5 — Loop through events
+3. Copy the **HTTP POST URL** and set it as `POWER_AUTOMATE_WEBHOOK_URL` in `.env`
 
-Add an **Apply to each** action, selecting `Body` from the Parse JSON step.
-Inside the loop add the actions below.
+### Branching on `orderStatus`
 
-#### Write to SharePoint
+Use a **Switch** action on `triggerBody()?['orderStatus']` to route each milestone:
 
-Add a **Create item** action inside the loop:
+| `orderStatus`        | Action |
+|----------------------|--------|
+| `booked`             | Send order confirmation email |
+| `shipped`            | Send shipment notification with tracking |
+| `fully-received`     | Send receipt confirmation |
+| `partially-received` | Send partial receipt update |
+| `date-change`        | Fetch Excel export via `link` and email |
 
-| SharePoint Column | Dynamic Content      |
-|-------------------|----------------------|
-| Title             | `eventId`            |
-| Order ID          | `orderId`            |
-| Customer ID       | `customerId`         |
-| Customer Name     | `customerName`       |
-| Status            | `status`             |
-| Timestamp         | `timestamp`          |
-| Source System     | `source`             |
-| PO Number         | `poNumber`           |
-| Tracking Number   | `trackingNumber`     |
-| Exception Detail  | `exceptionDetail`    |
+### Testing without the simulator
 
-#### Send an Email
+Use `POST /test-notifications/notifications/:id` to fire a test webhook instantly:
 
-Add a **Send an email (V2)** action inside the loop:
+```bash
+curl -X POST http://localhost:3001/test-notifications/notifications/PO_RECEIVED \
+  -H "Content-Type: application/json" \
+  -d '{"headerId": 27194455}'
+```
 
-- **To:** your notification address
-- **Subject:** `TBX Event: [status] - [orderId]`
-- **Body:**
-  ```
-  Order:    [orderId]
-  Customer: [customerName] ([customerId])
-  Status:   [status]
-  Time:     [timestamp]
-  Source:   [source]
-  PO:       [poNumber]
-  Tracking: [trackingNumber]
-  Exception:[exceptionDetail]
-  ```
-
-### Step 6 — Save and test
-
-1. Click **Save**
-2. Click **Test** → **Manually** → **Run flow**
-3. Check your SharePoint list and inbox for incoming events
-
-> **Note:** The free ngrok plan generates a new URL each time you restart the tunnel.
-> Update the URI in your HTTP action whenever the URL changes, or upgrade to a paid
-> ngrok plan to use a fixed static domain.
+Valid `:id` values: `PO_PARTIAL`, `PO_RECEIVED`, `SHIPPED`
 
 ---
 
@@ -397,15 +454,28 @@ Add a **Send an email (V2)** action inside the loop:
 
 ```
 tbx-event-simulator/
-  docker-compose.yml     -- RabbitMQ + MongoDB + Simulator + API containers
-  Dockerfile             -- Multi-stage Node build
+  docker-compose.yml     — RabbitMQ + MongoDB + Simulator + API containers
+  Dockerfile             — Multi-stage Node build
   package.json
   tsconfig.json
-  .env.example
+  .env.example           — All configurable environment variables
   src/
-    types.ts             -- Event schemas, order model, constants
-    rabbitmq.ts          -- Connection manager, publish/subscribe
-    db.ts                -- MongoDB connection and event schema (Mongoose)
-    simulator.ts         -- Event generation engine
-    api.ts               -- Express REST API with MongoDB persistence and webhook
+    types.ts             — OrderStatus enum, MilestoneCode enum, STATUS_TO_MILESTONE
+                           map, Events API payload interfaces, RabbitMQ constants
+    rabbitmq.ts          — Connection manager, production topology, publish/subscribe
+    db.ts                — MongoDB models: orderEvents, orderDetail, subscriber, wwtCache
+    simulator.ts         — Event generation engine (publishes SO_LINE.* routing keys)
+    api.ts               — Express REST API: production + debug endpoints, webhook
 ```
+
+---
+
+## Tech Stack
+
+- **TypeScript** / Node.js 20+
+- **Express** — REST API
+- **amqplib** — RabbitMQ client
+- **ExcelJS** — Excel workbook generation (`/export-order-changes/:batchId`)
+- **Mongoose** — MongoDB ODM
+- **dotenv** — Environment variable loading
+- **Docker Compose** — Local infrastructure (RabbitMQ + MongoDB)

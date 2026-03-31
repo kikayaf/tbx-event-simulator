@@ -1,22 +1,23 @@
 # TBX Order Event Simulator
 
 ## What This Is
-A proof-of-concept that simulates TBX Oracle order events flowing through RabbitMQ and exposed via a REST API. This is NOT connected to any real AT&T systems. The simulator generates fake but realistic order lifecycle events.
+A proof-of-concept that simulates TBX Oracle order events flowing through RabbitMQ and exposed via a REST API aligned to production **order-status-notifications-api v1.1.3**. This is NOT connected to any real AT&T systems. The simulator generates fake but realistic order lifecycle events using production-matching RabbitMQ topology, routing keys, MongoDB collections, and webhook payload shapes.
 
 ## Architecture
-- **Event Simulator** (`src/simulator.ts`) -- Generates order events and publishes to RabbitMQ
-- **RabbitMQ** -- Message broker using a topic exchange (`tbx.events`) with routing keys per status
-- **REST API** (`src/api.ts`) -- Express server that consumes events from RabbitMQ, persists to MongoDB, serves via REST endpoints, and fires a webhook to Power Automate on each new event
-- **MongoDB** (`src/db.ts`) -- Persistent event store (Docker container); events survive API restarts; order cache rebuilt on startup
-- **Shared types** (`src/types.ts`) -- Event schema, order model, status enum, RabbitMQ constants
-- **RabbitMQ client** (`src/rabbitmq.ts`) -- Connection manager with retry logic, publish/subscribe helpers
-- **ngrok** -- Secure public tunnel exposing the local API (`:3001`) so Power Automate can reach it
-- **Power Automate** -- Downstream consumer triggered by webhook; fetches events via ngrok, writes to SharePoint and sends email notifications
+- **Event Simulator** (`src/simulator.ts`) — Generates order events, maps statuses to production milestone codes, publishes to RabbitMQ with `SO_LINE.<MILESTONE>.<orderId>` routing keys
+- **RabbitMQ** — Topic exchange `wwt.order.milestone.change` with quorum queue; routing keys `SO_LINE.#` and `SO_LINE_ID.#`
+- **REST API** (`src/api.ts`) — Express server that consumes events from RabbitMQ, persists to MongoDB, serves production + debug endpoints, and fires production-shaped Events API webhook payloads to Power Automate
+- **MongoDB** (`src/db.ts`) — Database `orderStatusNotifications`; four collections: `orderEvents`, `orderDetail`, `subscriber`, `wwtCache`
+- **Shared types** (`src/types.ts`) — OrderStatus enum, MilestoneCode enum, STATUS_TO_MILESTONE map, Events API payload interfaces, RabbitMQ constants
+- **RabbitMQ client** (`src/rabbitmq.ts`) — Connection manager with retry logic, production topology setup, publish/subscribe helpers
+- **ngrok** — Secure public tunnel exposing the local API (`:3001`) so Power Automate can reach it
+- **Power Automate** — Downstream consumer triggered by webhook; receives production Events API shaped payloads; branches on `orderStatus` to send emails and write to SharePoint
 
 ## Tech Stack
 - TypeScript, Node.js 20+
 - Express (REST API)
 - amqplib (RabbitMQ client)
+- ExcelJS (Excel export for `/export-order-changes/:batchId`)
 - Mongoose (MongoDB ODM)
 - dotenv (environment variable loading from `.env`)
 - Docker Compose (RabbitMQ + MongoDB + app containers)
@@ -27,77 +28,129 @@ A proof-of-concept that simulates TBX Oracle order events flowing through Rabbit
 docker compose up --build
 
 # Local dev (RabbitMQ + MongoDB in Docker, app code native)
-cp .env.example .env          # configure API_PORT etc.
+cp .env.example .env          # configure API_PORT, SELLER_NAME, etc.
 docker compose up rabbitmq mongodb -d
 npm install
 npm run dev:all
 ```
 
 ## Key Commands
-- `npm run build` -- Compile TypeScript to `dist/`
-- `npm run dev:simulator` -- Run simulator with ts-node
-- `npm run dev:api` -- Run API with ts-node
-- `npm run dev:all` -- Run both concurrently
-- `npm run start:simulator` -- Run compiled simulator
-- `npm run start:api` -- Run compiled API
-- `npm run start:all` -- Run both compiled concurrently
+- `npm run build` — Compile TypeScript to `dist/`
+- `npm run dev:simulator` — Run simulator with ts-node
+- `npm run dev:api` — Run API with ts-node
+- `npm run dev:all` — Run both concurrently
+- `npm run start:simulator` — Run compiled simulator
+- `npm run start:api` — Run compiled API
+- `npm run start:all` — Run both compiled concurrently
 
 ## API Endpoints
-- `GET /health` -- Service health
-- `GET /api/events` -- List events (`?status=`, `?orderId=`, `?customerId=`, `?limit=`, `?offset=`)
-- `GET /api/events/:eventId` -- Single event
-- `GET /api/orders` -- List orders (`?status=`, `?customerId=`, `?limit=`, `?offset=`)
-- `GET /api/orders/:orderId` -- Single order with event history
-- `GET /api/orders/:orderId/events` -- Events for an order
-- `GET /api/stats` -- Aggregate statistics
+
+### Production (aligned to order-status-notifications-api)
+- `POST /sales-order-update` — Batch-process unprocessed DATE_CHANGE events; creates OrderDetail + Subscriber docs; fires EventsApiOrderChangeMessage webhook
+- `POST /sales-order-update/customer-ready` — Customer-ready notification (body: `woHeaderId`, `headerId`, `status`, `source`)
+- `GET /export-order-changes/:batchId` — Download Excel (.xlsx) of order line date changes for a batch
+- `POST /export-order` — Trigger export email delivery (body: `userId`, `attachmentId?`, `storeBrand?`)
+- `GET /caches/stores/:partnerGroupId` — Retrieve cached store list (cache key: `partner-group-id-{id}`)
+- `GET /caches/storesByOrder/:headerId` — Retrieve store and order details by header ID
+- `DELETE /caches` — Clear all WwtCache documents
+- `DELETE /caches/stores/:partnerGroupId` — Clear cache by partner group prefix
+- `POST /test-notifications/notifications/:id` — Fire test webhook for `PO_PARTIAL`, `PO_RECEIVED`, or `SHIPPED`
+
+### Simulator Debug
+- `GET /health` — Service health
+- `GET /api/events` — List events (`?status=`, `?orderId=`, `?customerId=`, `?limit=`, `?offset=`)
+- `GET /api/events/:eventId` — Single event
+- `GET /api/orders` — List orders (`?status=`, `?customerId=`, `?limit=`, `?offset=`)
+- `GET /api/orders/:orderId` — Single order with event history
+- `GET /api/orders/:orderId/events` — Events for an order
+- `GET /api/stats` — Aggregate statistics
 
 ## Order Lifecycle
-Core milestone events (real-time): BOOKED -> SHIPPED -> RECEIVED
+Core milestone events (real-time): BOOKED → SHIPPED → RECEIVED
 Branch events: PARTIALLY_RECEIVED (partial fulfilment, branch from RECEIVED)
-Digest batch event (6-hour): DATE_CHANGE (fires before SHIPPED)
+Digest batch event (6-hour): DATE_CHANGE (fires before SHIPPED; batched via POST /sales-order-update)
 Exception events (terminal): PAYMENT_FAILED | OUT_OF_STOCK | SHIPPING_DELAYED | ADDRESS_INVALID | SYSTEM_ERROR
 
-## RabbitMQ Topology
-- Exchange: `tbx.events` (topic)
-- Queue: `tbx.events.all` (bound to `order.#`)
-- Queue: `tbx.events.exceptions` (bound to each exception routing key individually)
-- Routing keys: `order.BOOKED`, `order.SHIPPED`, `order.RECEIVED`, `order.PARTIALLY_RECEIVED`, `order.DATE_CHANGE`, `order.PAYMENT_FAILED`, `order.OUT_OF_STOCK`, `order.SHIPPING_DELAYED`, `order.ADDRESS_INVALID`, `order.SYSTEM_ERROR`
+## Milestone Code Mapping
+| Simulator Status    | Production Milestone Code | Customer Stage Name  |
+|---------------------|--------------------------|----------------------|
+| BOOKED              | BOOKED                   | booked               |
+| SHIPPED             | SHIPPED                  | shipped              |
+| RECEIVED            | PO_RECEIVED              | fully-received       |
+| PARTIALLY_RECEIVED  | PO_PARTIAL               | partially-received   |
+| DATE_CHANGE         | DATE_CHANGE              | date-change          |
+| Exceptions          | (same as status name)    | —                    |
+
+## RabbitMQ Topology (aligned to production)
+- Exchange: `wwt.order.milestone.change` (topic, durable)
+- Queue: `wwt.order-status-notifications-api.order.status.change` (quorum, durable)
+- Bindings: `SO_LINE.#` and `SO_LINE_ID.#`
+- Exceptions queue (debug): `wwt.order.status.exceptions`
+- DLX: `wwt.order.milestone.change.dlx` (fanout)
+- DLQ: `wwt.order.milestone.change.dead`
+- Routing key format: `SO_LINE.<MILESTONE_CODE>.<orderId>`
+  - e.g. `SO_LINE.PO_RECEIVED.ORD-1234`, `SO_LINE.PO_PARTIAL.ORD-1234`, `SO_LINE.SHIPPED.ORD-1234`
+
+## Webhook Payload Shapes (Events API)
+The webhook now sends production-shaped Events API payloads, not raw OrderEvent objects.
+
+- **Milestone events** → `EventsApiStatusMessage` (`id`, `customerPoNumber`, `sourceSystemEvent`, `orderStatus`, `storeId`, `sellerName`, `emailSettings`, `targetUsers`)
+- **DATE_CHANGE batch** → `EventsApiOrderChangeMessage` (`sellerName`, `link`, `targetUsers.recipientIds`, `emailSettings`)
+- **Customer-ready** → `EventsApiCustomerReadyMessage` (`id`, `customerPoNumber`, `headerId`, `woHeaderId`, `status`, `storeId`, `emailSettings`, `targetUsers`)
+- **Export** → `EventsApiExportMessage` (`userId`, `attachmentId?`, `storeBrand?`)
 
 ## Environment Variables
-See `.env.example` for all configurable values. Key ones: `RABBITMQ_URL`, `MONGODB_URL`, `SIMULATOR_ORDER_COUNT`, `SIMULATOR_INTERVAL_MS`, `SIMULATOR_EXCEPTION_RATE`, `SIMULATOR_DATE_CHANGE_RATE`, `SIMULATOR_PARTIAL_RECEIVE_RATE`, `API_PORT`, `POWER_AUTOMATE_WEBHOOK_URL`.
+See `.env.example` for all configurable values. Key ones:
+- `RABBITMQ_URL` — AMQP connection string
+- `MONGODB_URL` — MongoDB connection (default database: `orderStatusNotifications`)
+- `SIMULATOR_ORDER_COUNT`, `SIMULATOR_INTERVAL_MS`, `SIMULATOR_EXCEPTION_RATE`, `SIMULATOR_DATE_CHANGE_RATE`, `SIMULATOR_PARTIAL_RECEIVE_RATE`
+- `API_PORT` — REST API port (default: 3001)
+- `SELLER_NAME` — Seller name in webhook payloads (default: `AT&T TBX`)
+- `SELLER_BRAND` — Brand identifier in webhook payloads: `telcobuy` or `wwt` (default: `telcobuy`)
+- `API_FORWARD_URL` — Base URL for export links in webhook payloads; set to ngrok URL when using Power Automate
+- `MANAGE_SUBSCRIPTIONS_URL` — Optional URL included in `emailSettings` of webhook payloads
+- `API_KEY` — Optional; if set, requires `x-api-key` header on all `/api/*` requests
+- `POWER_AUTOMATE_WEBHOOK_URL` — Power Automate HTTP trigger URL; leave blank to disable
 
 ## ngrok (External Access)
 The API runs on `localhost:3001` by default. ngrok creates a public HTTPS tunnel so Power Automate can reach it.
 - Install: https://ngrok.com/docs/getting-started/
 - Run: `ngrok http 3001`
 - Inspect traffic: http://localhost:4040
-- The free plan generates a new URL on each restart — update `.env` and Power Automate HTTP action accordingly
+- After starting ngrok, set `API_FORWARD_URL` to the ngrok HTTPS URL in `.env` — this ensures export links in date-change webhook payloads point to the correct public URL
+- The free plan generates a new URL on each restart — update `API_FORWARD_URL` and `POWER_AUTOMATE_WEBHOOK_URL` in `.env` accordingly
 - Use a static domain (ngrok dashboard → Cloud Edge → Domains) to avoid URL changes
 
 ## Power Automate Integration
-The API uses a webhook push pattern:
-1. New event ingested from RabbitMQ
-2. API POSTs to `POWER_AUTOMATE_WEBHOOK_URL` (the flow's HTTP trigger URL)
-3. Power Automate wakes up and GETs `/api/events` via the ngrok URL
-4. Flow writes events to SharePoint and sends email notifications
+The API fires webhook payloads shaped to match the production Events API contract:
+1. Milestone event ingested from RabbitMQ → API POSTs `EventsApiStatusMessage` to `POWER_AUTOMATE_WEBHOOK_URL`
+2. Power Automate branches on `triggerBody()?['orderStatus']` (e.g. `"fully-received"`, `"shipped"`)
+3. Flow sends email notifications and writes to SharePoint
+4. DATE_CHANGE batches are triggered separately via `POST /sales-order-update`
 
 Set `POWER_AUTOMATE_WEBHOOK_URL` in `.env` to the HTTP POST URL from the Power Automate HTTP Request trigger.
 Leave blank to disable webhook notifications (API still works normally).
 
 ## MongoDB
-- Container: `tbx-mongodb`, port `27017`, database `tbx`, collection `orderevents`
-- Events are persisted on ingestion using upsert on `eventId` (deduplication safe)
-- On API startup, all events are loaded from MongoDB to rebuild the in-memory order cache
-- Query via mongosh: `docker exec -it tbx-mongodb mongosh` then `use tbx` and `db.orderevents.find().pretty()`
+- Container: `tbx-mongodb`, port `27017`, database `orderStatusNotifications`
+- Collections:
+  - `orderEvents` — simulator OrderEvent records; upserted on `eventId` (deduplication safe)
+  - `orderDetail` — production OrderDetail documents created by `POST /sales-order-update`
+  - `subscriber` — simulated subscriber records per batch; auto-deleted after 30 days
+  - `wwtCache` — partner/store cache entries with 24-hour TTL
+- On API startup, all `orderEvents` are loaded from MongoDB to rebuild the in-memory order cache
+- Query via mongosh: `docker exec -it tbx-mongodb mongosh` then `use orderStatusNotifications`
 - Or use MongoDB Compass (GUI): https://www.mongodb.com/try/download/compass → connect to `mongodb://localhost:27017`
 
 ## RabbitMQ Notes
 - Queues appear empty during normal operation — the API consumes messages instantly (expected)
 - To see messages mid-flight: stop the API, run simulator only (`npm run dev:simulator`), then check http://localhost:15672
 - Monitor live message rates via the RabbitMQ management UI → Queues → Message rates graph
+- If upgrading from a previous version: delete old queues (`tbx.events.all`, `tbx.events.exceptions`) via the management UI before restarting — queue type changes (durable → quorum) require deletion and recreation
 
 ## Conventions
 - All source in `src/`, compiled output in `dist/`
 - Single source system: `TBX-Oracle`
 - Events persisted to MongoDB — survive API restarts
 - Events are stored newest-first in API responses
+- Routing keys follow production pattern: `SO_LINE.<MILESTONE_CODE>.<orderId>`

@@ -4,6 +4,125 @@ All notable changes to the TBX Event Simulator are documented here.
 
 ---
 
+## [1.2.0] — 2026-03-30
+
+### Summary
+
+Full alignment of the simulator API to **production order-status-notifications-api v1.1.3**.
+The simulator can now serve as a drop-in stand-in for the production system, allowing
+Power Automate flows to be built and tested against the simulator before connecting
+to production.
+
+### Added
+
+- **Production RabbitMQ topology** — Exchange renamed to `wwt.order.milestone.change`
+  (topic, durable). Main queue renamed to
+  `wwt.order-status-notifications-api.order.status.change` (quorum type).
+  DLX/DLQ renamed to `wwt.order.milestone.change.dlx` / `.dead`.
+  Queue binds to `SO_LINE.#` and `SO_LINE_ID.#` — matching production bindings.
+
+- **Production routing key format** — Simulator now publishes events with
+  `SO_LINE.<MILESTONE_CODE>.<orderId>` routing keys
+  (e.g. `SO_LINE.PO_RECEIVED.ORD-1234`) instead of the old `order.<STATUS>` format.
+
+- **MilestoneCode enum and mapping** — `src/types.ts` now exports `MilestoneCode`,
+  `STATUS_TO_MILESTONE`, `MILESTONE_TO_STAGE`, and `buildRoutingKey()`. Every event
+  now carries a `milestoneCode` field alongside `status`.
+
+- **`POST /sales-order-update`** — Batch-processes all unprocessed `DATE_CHANGE`
+  events. Creates `OrderDetail` and `Subscriber` MongoDB documents. Fires an
+  `EventsApiOrderChangeMessage` webhook per subscriber with an export link.
+  Mirrors `processStagedUpdates()` from production.
+
+- **`POST /sales-order-update/customer-ready`** — Processes a customer-ready status
+  update. Publishes to RabbitMQ and fires an `EventsApiCustomerReadyMessage` webhook.
+  Mirrors `processCustomerReadyOrder()` from production.
+
+- **`GET /export-order-changes/:batchId`** — Generates and returns an Excel workbook
+  (`.xlsx`) of all order line date changes for a given batch. Column layout matches
+  production `excelExportService`. Powered by **ExcelJS**.
+
+- **`POST /export-order`** — Triggers an export email delivery via
+  `EventsApiExportMessage` webhook. Mirrors `sendExportEmail()` from production.
+
+- **`GET /caches/stores/:partnerGroupId`** — Returns cached store list for a partner
+  group from the `wwtCache` MongoDB collection.
+
+- **`GET /caches/storesByOrder/:headerId`** — Returns store and order details by
+  order header ID, with cache fallback.
+
+- **`DELETE /caches`** — Clears all `wwtCache` documents.
+
+- **`DELETE /caches/stores/:partnerGroupId`** — Clears cache by partner group prefix.
+  Supports prefix matching — mirrors `removeStores()` from production.
+
+- **`POST /test-notifications/notifications/:id`** — Fires a test milestone
+  notification without requiring the simulator to be running.
+  `:id` accepts `PO_PARTIAL`, `PO_RECEIVED`, or `SHIPPED`.
+  Mirrors `testOrderStatusNotifications()` from production.
+
+- **Production MongoDB collections** — Three new collections added alongside the
+  existing `orderEvents`:
+  - `orderDetail` — `OrderDetail` documents (batch processing)
+  - `subscriber` — Subscriber records per batch (auto-deleted after 30 days)
+  - `wwtCache` — Partner/store cache (TTL: 24 hours)
+
+- **Production Events API webhook payloads** — Webhook no longer sends raw
+  `OrderEvent` objects. Instead sends production-shaped payloads:
+  - Milestone events → `EventsApiStatusMessage`
+  - DATE_CHANGE batches → `EventsApiOrderChangeMessage`
+  - Customer-ready → `EventsApiCustomerReadyMessage`
+  - Export → `EventsApiExportMessage`
+
+- **New environment variables** — `SELLER_NAME`, `SELLER_BRAND`, `API_FORWARD_URL`,
+  `MANAGE_SUBSCRIPTIONS_URL` (see `.env.example` for details).
+
+### Changed
+
+- **MongoDB database name** — Default URL changed from
+  `mongodb://localhost:27017/tbx` to
+  `mongodb://localhost:27017/orderStatusNotifications` to match production.
+
+- **`milestoneCode` field on events** — All simulator events now include
+  `milestoneCode` (e.g. `"PO_RECEIVED"`) in addition to the simulator `status`
+  (e.g. `"RECEIVED"`).
+
+- **DATE_CHANGE webhook behaviour** — DATE_CHANGE events are no longer pushed
+  individually to Power Automate on ingestion. They accumulate until
+  `POST /sales-order-update` is called, which then sends a single batch
+  `EventsApiOrderChangeMessage` per subscriber — matching production behaviour.
+
+### Migration Note
+
+The RabbitMQ queue type changed from `durable` to `quorum` and the queue/exchange
+names changed. If you have existing queues from v1.1.x, delete them before restarting:
+
+1. Open **http://localhost:15672**
+2. Delete queues: `tbx.events.all`, `tbx.events.exceptions`
+3. Delete exchange: `tbx.events`
+4. Restart the API — it will recreate everything with the correct v1.2.0 configuration
+
+The MongoDB database name also changed. Existing data in the `tbx` database will
+not be migrated automatically. To preserve events, export them first:
+
+```bash
+docker exec tbx-mongodb mongodump --db tbx --out /tmp/tbx-backup
+docker exec tbx-mongodb mongorestore --nsFrom "tbx.*" --nsTo "orderStatusNotifications.*" /tmp/tbx-backup
+```
+
+### Configuration
+
+New environment variables added to `.env.example`:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SELLER_NAME` | `AT&T TBX` | Seller name included in all webhook payloads |
+| `SELLER_BRAND` | `telcobuy` | Brand identifier — `telcobuy` or `wwt` |
+| `API_FORWARD_URL` | `http://localhost:3001` | Base URL for export links in date-change webhook payloads. Set to your ngrok URL. |
+| `MANAGE_SUBSCRIPTIONS_URL` | (blank) | Optional URL in `emailSettings` of webhook payloads |
+
+---
+
 ## [1.1.0] — 2026-03-25
 
 ### Added
