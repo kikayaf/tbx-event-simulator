@@ -187,6 +187,7 @@ export interface EventsApiStatusMessage {
   emailSettings:     { brand: string; manageSubscriptionsUrl?: string };
   targetUsers:       { restrictToProfiles: any[] };
   customerReference?: string;
+  eventId?:          string;    // idempotency key — allows consumers to deduplicate redeliveries
 }
 
 /** Sent to Events API for customer-ready status. */

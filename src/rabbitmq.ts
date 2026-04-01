@@ -123,6 +123,12 @@ export async function subscribe(
   handler: (msg: object) => void | Promise<void>
 ): Promise<void> {
   if (!channel) throw new Error("[rabbitmq] Channel not initialised — call connect() first.");
+
+  // Process one message at a time. RabbitMQ will not deliver the next message
+  // until the current one is acked or nacked. This ensures ordering and prevents
+  // the consumer from being flooded during bursts.
+  await channel.prefetch(1);
+
   await channel.consume(queue, async (msg) => {
     if (!msg) return;
     try {

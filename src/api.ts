@@ -78,8 +78,18 @@ const orders: Map<string, Order> = new Map();
 // Webhook — sends production Events API payload shape to Power Automate
 // ---------------------------------------------------------------------------
 
-async function fireWebhook(payload: object): Promise<void> {
-  if (!WEBHOOK_URL) return;
+/**
+ * Fire a webhook payload to Power Automate with retry logic.
+ *
+ * Retry behaviour:
+ *   - Any 2xx response is treated as success (PA returns 202 Accepted).
+ *   - 4xx responses are NOT retried — the payload is rejected by the consumer.
+ *   - 5xx responses and network errors ARE retried with exponential back-off.
+ *
+ * Returns true if the payload was accepted, false otherwise.
+ */
+async function fireWebhook(payload: object): Promise<boolean> {
+  if (!WEBHOOK_URL) return false;
   const delays = [1_000, 5_000, 15_000];
   for (let attempt = 1; attempt <= WEBHOOK_MAX_RETRIES; attempt++) {
     const controller = new AbortController();
@@ -92,24 +102,34 @@ async function fireWebhook(payload: object): Promise<void> {
         signal:  controller.signal,
       });
       clearTimeout(timer);
-      console.log(`[webhook] POST → Power Automate  ${res.status}  (attempt ${attempt})`);
-      return;
+      if (res.ok) {
+        console.log(`[webhook] POST -> Power Automate  ${res.status}  (attempt ${attempt})`);
+        return true;
+      }
+      // 4xx = payload rejected by consumer — do not retry
+      if (res.status >= 400 && res.status < 500) {
+        console.error(`[webhook] Payload rejected (${res.status}) — will not retry.`);
+        return false;
+      }
+      // 5xx = server-side error — fall through to retry
+      console.warn(`[webhook] Server error (${res.status}) on attempt ${attempt}/${WEBHOOK_MAX_RETRIES}`);
     } catch (err) {
       clearTimeout(timer);
       console.warn(`[webhook] Attempt ${attempt}/${WEBHOOK_MAX_RETRIES} failed:`, (err as Error).message);
-      if (attempt < WEBHOOK_MAX_RETRIES) {
-        await new Promise((r) => setTimeout(r, delays[attempt - 1]));
-      }
+    }
+    if (attempt < WEBHOOK_MAX_RETRIES) {
+      await new Promise((r) => setTimeout(r, delays[attempt - 1]));
     }
   }
   console.error("[webhook] All retry attempts exhausted — payload not delivered.");
+  return false;
 }
 
 /**
  * Build and fire an EventsApiStatusMessage for a milestone event.
  * Mirrors eventsApiService.publishSalesOrderStageNameChange().
  */
-async function notifyMilestone(event: OrderEvent): Promise<void> {
+async function notifyMilestone(event: OrderEvent): Promise<boolean> {
   const orderStatus = MILESTONE_TO_STAGE[event.milestoneCode] ?? event.milestoneCode;
   const payload: EventsApiStatusMessage = {
     id:                event.orderId,
@@ -123,8 +143,9 @@ async function notifyMilestone(event: OrderEvent): Promise<void> {
       manageSubscriptionsUrl: MANAGE_SUBS_URL || undefined,
     },
     targetUsers: { restrictToProfiles: [] },
+    eventId:     event.eventId,   // idempotency key for consumer-side deduplication
   };
-  await fireWebhook(payload);
+  return fireWebhook(payload);
 }
 
 /**
@@ -182,20 +203,37 @@ function updateOrderCache(event: OrderEvent): void {
 }
 
 async function ingestEvent(event: OrderEvent): Promise<void> {
-  // Persist (idempotent — duplicate eventIds are ignored)
-  await EventModel.updateOne(
+  // Persist with upsert — $setOnInsert ensures duplicate eventIds are ignored.
+  // upsertedCount === 1 means this is a genuinely new event.
+  // upsertedCount === 0 means RabbitMQ redelivered a message we already processed
+  // (e.g. API crashed after processing but before acking) — skip webhook to avoid
+  // duplicate notifications.
+  const result = await EventModel.updateOne(
     { eventId: event.eventId },
-    { $setOnInsert: event },
+    { $setOnInsert: { ...event, webhookSent: false } },
     { upsert: true }
   );
 
+  if (result.upsertedCount === 0) {
+    console.log(`[api] Duplicate event ${event.eventId} skipped (already processed)`);
+    return;
+  }
+
   updateOrderCache(event);
 
-  // Notify Power Automate with production-shaped payload
+  // Notify Power Automate with production-shaped payload.
+  // DATE_CHANGE events are batched via POST /sales-order-update — not individually notified.
   if (event.status !== OrderStatus.DATE_CHANGE) {
-    await notifyMilestone(event);
+    const delivered = await notifyMilestone(event);
+    if (delivered) {
+      await EventModel.updateOne(
+        { eventId: event.eventId },
+        { $set: { webhookSent: true } }
+      );
+    } else {
+      console.warn(`[api] Webhook not delivered for event ${event.eventId} (${event.status}) — webhookSent remains false`);
+    }
   }
-  // DATE_CHANGE events are batched via POST /sales-order-update
 }
 
 // ---------------------------------------------------------------------------

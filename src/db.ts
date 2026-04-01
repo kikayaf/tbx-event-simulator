@@ -46,7 +46,9 @@ export async function disconnectDB(): Promise<void> {
 // OrderEvent schema — internal simulator tracking
 // ---------------------------------------------------------------------------
 
-export interface OrderEventDocument extends OrderEvent, Document {}
+export interface OrderEventDocument extends OrderEvent, Document {
+  webhookSent: boolean;
+}
 
 const LineItemSchema = new Schema(
   {
@@ -98,6 +100,11 @@ const OrderEventSchema = new Schema<OrderEventDocument>(
     // Exception fields
     exceptionDetail: String,
     exceptionCode:   String,
+
+    // Webhook delivery tracking
+    // false = not yet sent (new event or failed delivery)
+    // true  = successfully delivered to Power Automate
+    webhookSent: { type: Boolean, default: false, index: true },
   },
   { timestamps: false, versionKey: false }
 );
