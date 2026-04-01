@@ -436,17 +436,72 @@ Use a **Switch** action on `triggerBody()?['orderStatus']` to route each milesto
 | `partially-received` | Send partial receipt update |
 | `date-change`        | Fetch Excel export via `link` and email |
 
-### Testing without the simulator
+### Fresh Start — Reset All State
 
-Use `POST /test-notifications/notifications/:id` to fire a test webhook instantly:
+Before testing, wipe MongoDB and purge RabbitMQ queues to start from a clean slate:
 
 ```bash
+# Clear all MongoDB collections
+docker exec tbx-mongodb mongosh orderStatusNotifications --eval "
+  db.orderEvents.deleteMany({});
+  db.orderDetail.deleteMany({});
+  db.subscriber.deleteMany({});
+  db.wwtCache.deleteMany({});
+  print('MongoDB cleared');
+"
+
+# Purge RabbitMQ queues
+docker exec tbx-rabbitmq rabbitmqctl purge_queue "wwt.order-status-notifications-api.order.status.change" --vhost tbx
+docker exec tbx-rabbitmq rabbitmqctl purge_queue "wwt.order.status.exceptions" --vhost tbx
+docker exec tbx-rabbitmq rabbitmqctl purge_queue "wwt.order.milestone.change.dead" --vhost tbx
+```
+
+Then start the API only (no simulator) for controlled testing:
+
+```bash
+npm run dev:api
+```
+
+### Testing without the simulator
+
+Use `POST /test-notifications/notifications/:id` to fire a single webhook instantly without running the full simulator. This avoids duplicate notifications and makes it easy to verify one event type at a time.
+
+**Test each notification type:**
+
+```bash
+# Fully Received
 curl -X POST http://localhost:3001/test-notifications/notifications/PO_RECEIVED \
+  -H "Content-Type: application/json" \
+  -d '{"headerId": 27194455}'
+
+# Shipped
+curl -X POST http://localhost:3001/test-notifications/notifications/SHIPPED \
+  -H "Content-Type: application/json" \
+  -d '{"headerId": 27194455}'
+
+# Partially Received
+curl -X POST http://localhost:3001/test-notifications/notifications/PO_PARTIAL \
   -H "Content-Type: application/json" \
   -d '{"headerId": 27194455}'
 ```
 
-Valid `:id` values: `PO_PARTIAL`, `PO_RECEIVED`, `SHIPPED`
+**Test date-change batch:**
+
+```bash
+curl -X POST http://localhost:3001/sales-order-update \
+  -H "Content-Type: application/json"
+```
+
+### Verifying in Power Automate
+
+After firing a test webhook:
+
+1. Go to [make.powerautomate.com](https://make.powerautomate.com) → open the flow → **28 day run history**
+2. A new run should appear within seconds — status should be `Succeeded`
+3. Click the run to see which switch case was matched and confirm the correct email action fired
+4. Check the recipient inbox for the notification email
+
+> **Important:** If the simulator is running at the same time as manual curl tests, you will receive duplicate notifications. Stop the simulator (`Ctrl+C`) and run `npm run dev:api` only when doing manual testing.
 
 ---
 
