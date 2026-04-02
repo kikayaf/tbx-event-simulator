@@ -4,6 +4,34 @@ All notable changes to the TBX Event Simulator are documented here.
 
 ---
 
+## [1.3.0] — 2026-04-02
+
+### Added
+
+- **`eventId` field in `EventsApiStatusMessage`** — Every milestone webhook payload now includes a UUID `eventId` field, generated at publish time. Used by Power Automate as an idempotency key to prevent duplicate email delivery on RabbitMQ redeliveries or Power Automate retries.
+
+- **`eventId` in test-notifications endpoint** — `POST /test-notifications/notifications/:id` now includes `eventId: uuid()` in the webhook payload, making test runs fully traceable in the Power Automate `FlowAuditLog` SharePoint list.
+
+- **`webhookSent` field on `OrderEvent`** — MongoDB `orderEvents` documents now store a `webhookSent: boolean` flag (default `false`). Set to `true` after a successful webhook delivery, preventing duplicate webhook dispatch on API restart.
+
+### Changed
+
+- **`fireWebhook` returns `boolean`** — Previously `void`; now returns `true` on HTTP 2xx, `false` on any failure. Callers can check delivery outcome and decide whether to mark the event as sent.
+
+- **Retry logic hardened** — `fireWebhook` no longer retries on HTTP 4xx responses (bad payload, auth failure, etc.) since retrying will not fix a client error. Retries are reserved for 5xx and network-level failures only.
+
+- **`notifyMilestone` returns `{ eventId, sent }`** — Previously `void`; now returns the generated `eventId` and a `sent` boolean so callers can log delivery outcomes and correlate events with downstream audit logs.
+
+- **`ingestEvent` checks `upsertedCount`** — Uses MongoDB upsert result to detect genuinely new events vs. duplicate ingestion. Webhook is only dispatched for new events (`upsertedCount === 1`); successful delivery updates `webhookSent: true` on the document.
+
+### Fixed
+
+- **RabbitMQ burst flooding** — Added `channel.prefetch(1)` so the API processes one RabbitMQ message at a time. Previously, a burst of messages could be consumed simultaneously, leading to race conditions and out-of-order MongoDB writes.
+
+- **Silent webhook failures** — `fireWebhook` now checks `res.ok` and throws on non-2xx responses. Previously any HTTP error response (e.g. 400, 500) was silently ignored and treated as a success.
+
+---
+
 ## [1.2.0] — 2026-03-30
 
 ### Summary
