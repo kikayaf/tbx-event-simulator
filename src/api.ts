@@ -832,6 +832,7 @@ app.post("/test-notifications/notifications/:id", async (req: Request, res: Resp
         manageSubscriptionsUrl: MANAGE_SUBS_URL || undefined,
       },
       targetUsers: { restrictToProfiles: [] },
+      eventId:           uuid(),
     };
     await fireWebhook(webhookPayload);
 
