@@ -1,5 +1,20 @@
 # TBX Order Event Simulator
 
+## Product Context
+
+This simulator is the development and testing infrastructure for the **AT&T TBX Order Management Automation** Power Platform solution. Full product documentation (problem statement, personas, user stories, features) lives in the companion repo:
+
+`/home/adminuser/projects/att_tbx_power_platform/product/`
+
+Key files:
+- `product/OVERVIEW.md` — Full product summary and architecture
+- `product/FEATURES.md` — Feature list with release status
+- `product/USER_STORIES.md` — User stories the simulator helps enable
+
+The simulator's role in the product: generates realistic AT&T TBX order events that flow through RabbitMQ and trigger the Power Automate notification flow via webhook — enabling end-to-end development and testing without connecting to real AT&T systems.
+
+---
+
 ## What This Is
 A proof-of-concept that simulates TBX Oracle order events flowing through RabbitMQ and exposed via a REST API aligned to production **order-status-notifications-api v1.1.3**. This is NOT connected to any real AT&T systems. The simulator generates fake but realistic order lifecycle events using production-matching RabbitMQ topology, routing keys, MongoDB collections, and webhook payload shapes.
 
