@@ -4,6 +4,26 @@ All notable changes to the TBX Event Simulator are documented here.
 
 ---
 
+## [1.4.0] — 2026-04-07
+
+### Changed
+
+- **Webhook URL updated to new Power Platform environment** — `POWER_AUTOMATE_WEBHOOK_URL` in `.env` now points to `order-automation-dev` environment (`c8e16de1...`), replacing the previous NETFORT environment URL. Update `.env.example` when migrating to a new environment.
+
+- **Default branch renamed `master` → `main`** — Aligns with GitHub convention. All local clones should run `git branch -m master main && git branch -u wwt/main main`.
+
+### Added
+
+- **Product context reference in `CLAUDE.md`** — Links to companion Power Platform repo (`att_tbx_power_platform/product/`) for persistent product context across development sessions.
+
+- **Branch protection on `main`** — Requires pull request with 1 approving review before merging. Direct pushes to `main` are blocked. Applies to both `wwt/tbx-event-simulator` and `wwt/att_tbx_power-platform`.
+
+### Notes
+
+- Version bumped to **1.4.0** to align with Power Platform solution version `1.4.0.0`.
+
+---
+
 ## [1.3.0] — 2026-04-02
 
 ### Added
