@@ -70,6 +70,7 @@ const OrderEventSchema = new Schema<OrderEventDocument>(
     source:        { type: String, required: true },
     customerId:    { type: String, required: true, index: true },
     customerName:  { type: String, required: true },
+    storeId:       { type: Number, required: true },
     lineItems:     { type: [LineItemSchema], default: [] },
     metadata:      { type: Map, of: String, default: {} },
     batchId:       { type: String, index: true, default: null },

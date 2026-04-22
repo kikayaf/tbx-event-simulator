@@ -175,10 +175,16 @@ Fired immediately on RabbitMQ ingestion.
   "customerPoNumber":  "PO-ATT-482910",
   "sourceSystemEvent": "PO_RECEIVED",
   "orderStatus":       "fully-received",
-  "storeId":           1,
+  "storeId":           1001,
   "sellerName":        "AT&T TBX",
   "emailSettings":     { "brand": "telcobuy" },
-  "targetUsers":       { "restrictToProfiles": [] }
+  "targetUsers":       { "restrictToProfiles": [] },
+  "eventId":           "a1b2c3d4-...",
+  "customerId":        "CUST-1001",
+  "customerName":      "AT&T Corporate HQ",
+  "lineItems": [
+    { "sku": "CSC-C9300-48P", "description": "Cisco Catalyst 9300 48-port PoE+", "quantity": 1, "unitPrice": 8750.00 }
+  ]
 }
 ```
 
@@ -405,6 +411,9 @@ TBX Oracle → RabbitMQ → API ──POST (Events API payload)──▶ Power A
     "orderStatus":       { "type": "string" },
     "storeId":           { "type": "integer" },
     "sellerName":        { "type": "string" },
+    "eventId":           { "type": "string" },
+    "customerId":        { "type": "string" },
+    "customerName":      { "type": "string" },
     "emailSettings": {
       "type": "object",
       "properties": {
@@ -416,6 +425,18 @@ TBX Oracle → RabbitMQ → API ──POST (Events API payload)──▶ Power A
       "type": "object",
       "properties": {
         "restrictToProfiles": { "type": "array" }
+      }
+    },
+    "lineItems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sku":         { "type": "string" },
+          "description": { "type": "string" },
+          "quantity":    { "type": "integer" },
+          "unitPrice":   { "type": "number" }
+        }
       }
     }
   }

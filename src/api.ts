@@ -44,7 +44,6 @@ import {
   MilestoneCode,
   EXCEPTION_STATUSES,
   QUEUE_ALL,
-  STATUS_TO_MILESTONE,
   MILESTONE_TO_STAGE,
   buildRoutingKey,
   EventsApiOrderChangeMessage,
@@ -136,7 +135,7 @@ async function notifyMilestone(event: OrderEvent): Promise<boolean> {
     customerPoNumber:  event.poNumber ?? "",
     sourceSystemEvent: event.milestoneCode,
     orderStatus,
-    storeId:           1,
+    storeId:      event.storeId,
     sellerName:        SELLER_NAME,
     emailSettings: {
       brand:                  SELLER_BRAND,
@@ -144,6 +143,9 @@ async function notifyMilestone(event: OrderEvent): Promise<boolean> {
     },
     targetUsers: { restrictToProfiles: [] },
     eventId:     event.eventId,   // idempotency key for consumer-side deduplication
+    customerId:   event.customerId,
+    customerName: event.customerName,
+    lineItems:    event.lineItems,
   };
   return fireWebhook(payload);
 }
@@ -189,6 +191,7 @@ function updateOrderCache(event: OrderEvent): void {
       orderId:       event.orderId,
       customerId:    event.customerId,
       customerName:  event.customerName,
+      storeId:       event.storeId,
       currentStatus: event.status,
       lineItems:     event.lineItems,
       events:        [],
@@ -513,9 +516,10 @@ app.post("/sales-order-update/customer-ready", async (req: Request, res: Respons
       orderId: { $regex: String(headerId) },
     }).lean() as OrderEvent | null;
 
-    const orderId    = matchedEvent?.orderId    ?? `ORD-${headerId}`;
-    const poNumber   = matchedEvent?.poNumber   ?? "";
+    const orderId      = matchedEvent?.orderId     ?? `ORD-${headerId}`;
+    const poNumber     = matchedEvent?.poNumber    ?? "";
     const customerName = matchedEvent?.customerName ?? "Unknown Customer";
+    const storeId      = matchedEvent?.storeId     ?? 1;
 
     // Publish to RabbitMQ
     const routingKey = buildRoutingKey(MilestoneCode.CUSTOMER_READY, orderId);
@@ -538,7 +542,7 @@ app.post("/sales-order-update/customer-ready", async (req: Request, res: Respons
       headerId,
       woHeaderId,
       status,
-      storeId:          1,
+      storeId,
       emailSettings: {
         brand:                  SELLER_BRAND,
         manageSubscriptionsUrl: MANAGE_SUBS_URL || undefined,
@@ -803,9 +807,10 @@ app.post("/test-notifications/notifications/:id", async (req: Request, res: Resp
 
     // Find a matching order in the simulator for realistic data
     const existingEvent = await EventModel.findOne().sort({ timestamp: -1 }).lean() as OrderEvent | null;
-    const orderId       = existingEvent?.orderId    ?? `ORD-TEST-${headerId}`;
-    const poNumber      = existingEvent?.poNumber   ?? `PO-TEST-${headerId}`;
+    const orderId       = existingEvent?.orderId     ?? `ORD-TEST-${headerId}`;
+    const poNumber      = existingEvent?.poNumber    ?? `PO-TEST-${headerId}`;
     const customerName  = existingEvent?.customerName ?? "AT&T Test Customer";
+    const storeId       = existingEvent?.storeId     ?? 1;
 
     // Publish test message to RabbitMQ
     const testMessage = {
@@ -825,7 +830,7 @@ app.post("/test-notifications/notifications/:id", async (req: Request, res: Resp
       customerPoNumber:  poNumber,
       sourceSystemEvent: milestoneCode,
       orderStatus,
-      storeId:           1,
+      storeId,
       sellerName:        SELLER_NAME,
       emailSettings: {
         brand:                  SELLER_BRAND,

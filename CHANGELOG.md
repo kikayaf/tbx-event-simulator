@@ -4,6 +4,26 @@ All notable changes to the TBX Event Simulator are documented here.
 
 ---
 
+## [1.5.0] — 2026-04-22
+
+### Added
+
+- **`customerId` and `customerName` in milestone webhook payload** — `EventsApiStatusMessage` now forwards `customerId` and `customerName` from the originating `OrderEvent`. Power Automate uses `customerId` to query Dataverse for the ISR assignment and route event notifications to the correct ISR email address.
+
+- **`lineItems` in milestone webhook payload** — `EventsApiStatusMessage` now includes the full `lineItems` array (SKU, description, quantity, unit price). Power Automate can render an order detail table in the ISR notification email.
+
+- **Per-customer `storeId`** — Each customer in the simulator pool now has a unique `storeId` (1001–1008). The webhook payload uses `event.storeId` instead of the previously hardcoded `1`, ensuring `storeId` in Power Automate matches the `atttbx_StoreID` field on the corresponding Dataverse `atttbx_Customer` record.
+
+### Changed
+
+- **`EventsApiStatusMessage` interface** (`src/types.ts`) — Added optional fields `customerId`, `customerName`, and `lineItems` to the interface.
+
+- **`OrderEvent` interface** (`src/types.ts`) — Added required `storeId: number` field. All events now carry the customer's store ID.
+
+- **`CUSTOMERS` pool** (`src/simulator.ts`) — Each customer entry now includes a `storeId`. Customer type signature updated across all builder functions (`baseEvent`, `buildMilestoneEvent`, `buildDateChangeEvent`, `buildExceptionEvent`) and `ActiveOrder`.
+
+---
+
 ## [1.4.0] — 2026-04-07
 
 ### Changed

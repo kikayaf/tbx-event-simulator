@@ -35,14 +35,14 @@ const PARTIAL_RECEIVE_RATE = parseFloat(process.env.SIMULATOR_PARTIAL_RECEIVE_RA
 // --- Sample data pools -----------------------------------------------------
 
 const CUSTOMERS = [
-  { id: "CUST-1001", name: "AT&T Corporate HQ" },
-  { id: "CUST-1002", name: "AT&T Southwest Region" },
-  { id: "CUST-1003", name: "AT&T Northeast Division" },
-  { id: "CUST-1004", name: "AT&T Mobility Services" },
-  { id: "CUST-1005", name: "AT&T Enterprise Solutions" },
-  { id: "CUST-1006", name: "AT&T FirstNet" },
-  { id: "CUST-1007", name: "AT&T Fiber Ops" },
-  { id: "CUST-1008", name: "AT&T Business Direct" },
+  { id: "CUST-1001", name: "AT&T Corporate HQ",        storeId: 1001 },
+  { id: "CUST-1002", name: "AT&T Southwest Region",    storeId: 1002 },
+  { id: "CUST-1003", name: "AT&T Northeast Division",  storeId: 1003 },
+  { id: "CUST-1004", name: "AT&T Mobility Services",   storeId: 1004 },
+  { id: "CUST-1005", name: "AT&T Enterprise Solutions",storeId: 1005 },
+  { id: "CUST-1006", name: "AT&T FirstNet",            storeId: 1006 },
+  { id: "CUST-1007", name: "AT&T Fiber Ops",           storeId: 1007 },
+  { id: "CUST-1008", name: "AT&T Business Direct",     storeId: 1008 },
 ];
 
 const PRODUCTS: LineItem[] = [
@@ -133,7 +133,7 @@ function generateSerialNumber(): string {
 function baseEvent(
   orderId: string,
   status: OrderStatus,
-  customer: { id: string; name: string },
+  customer: { id: string; name: string; storeId: number },
   lineItems: LineItem[]
 ): OrderEvent {
   return {
@@ -145,6 +145,7 @@ function baseEvent(
     source:        SOURCE,
     customerId:    customer.id,
     customerName:  customer.name,
+    storeId:       customer.storeId,
     lineItems,
     metadata: {
       simulatedAt: new Date().toISOString(),
@@ -157,7 +158,7 @@ function baseEvent(
 function buildMilestoneEvent(
   orderId: string,
   status: OrderStatus,
-  customer: { id: string; name: string },
+  customer: { id: string; name: string; storeId: number },
   lineItems: LineItem[]
 ): OrderEvent {
   const base = baseEvent(orderId, status, customer, lineItems);
@@ -206,7 +207,7 @@ function buildMilestoneEvent(
 /** Build a DATE_CHANGE digest batch event. */
 function buildDateChangeEvent(
   orderId: string,
-  customer: { id: string; name: string },
+  customer: { id: string; name: string; storeId: number },
   lineItems: LineItem[]
 ): OrderEvent {
   return {
@@ -227,7 +228,7 @@ function buildDateChangeEvent(
 function buildExceptionEvent(
   orderId: string,
   status: OrderStatus,
-  customer: { id: string; name: string },
+  customer: { id: string; name: string; storeId: number },
   lineItems: LineItem[]
 ): OrderEvent {
   const { detail, code } = pick(EXCEPTION_MESSAGES[status]);
@@ -265,7 +266,7 @@ function sleep(ms: number): Promise<void> {
 
 interface ActiveOrder {
   orderId:   string;
-  customer:  { id: string; name: string };
+  customer:  { id: string; name: string; storeId: number };
   lineItems: LineItem[];
   stepIndex: number;
   finished:  boolean;

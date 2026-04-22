@@ -109,10 +109,12 @@ Exception events (terminal): PAYMENT_FAILED | OUT_OF_STOCK | SHIPPING_DELAYED | 
 ## Webhook Payload Shapes (Events API)
 The webhook now sends production-shaped Events API payloads, not raw OrderEvent objects.
 
-- **Milestone events** → `EventsApiStatusMessage` (`id`, `customerPoNumber`, `sourceSystemEvent`, `orderStatus`, `storeId`, `sellerName`, `emailSettings`, `targetUsers`)
+- **Milestone events** → `EventsApiStatusMessage` (`id`, `customerPoNumber`, `sourceSystemEvent`, `orderStatus`, `storeId`, `sellerName`, `emailSettings`, `targetUsers`, `eventId`, `customerId`, `customerName`, `lineItems`)
 - **DATE_CHANGE batch** → `EventsApiOrderChangeMessage` (`sellerName`, `link`, `targetUsers.recipientIds`, `emailSettings`)
 - **Customer-ready** → `EventsApiCustomerReadyMessage` (`id`, `customerPoNumber`, `headerId`, `woHeaderId`, `status`, `storeId`, `emailSettings`, `targetUsers`)
 - **Export** → `EventsApiExportMessage` (`userId`, `attachmentId?`, `storeBrand?`)
+
+`customerId` and `customerName` are used by Power Automate to look up the `atttbx_ISRAssignment` record in Dataverse and route event notifications to the assigned ISR's email. `lineItems` provides order detail for the ISR notification email body. `storeId` matches the `atttbx_StoreID` field on the Dataverse `atttbx_Customer` record (per-customer values: 1001–1008).
 
 ## Environment Variables
 See `.env.example` for all configurable values. Key ones:

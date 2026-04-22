@@ -120,6 +120,7 @@ export interface OrderEvent {
   source:        string;          // "TBX-Oracle"
   customerId:    string;
   customerName:  string;
+  storeId:       number;
   lineItems:     LineItem[];
   metadata:      Record<string, string>;
   batchId?:      string;          // set when included in a sales-order-update batch
@@ -156,6 +157,7 @@ export interface Order {
   orderId:       string;
   customerId:    string;
   customerName:  string;
+  storeId:       number;
   currentStatus: OrderStatus;
   lineItems:     LineItem[];
   events:        OrderEvent[];
@@ -186,8 +188,10 @@ export interface EventsApiStatusMessage {
   sellerName:        string;
   emailSettings:     { brand: string; manageSubscriptionsUrl?: string };
   targetUsers:       { restrictToProfiles: any[] };
-  customerReference?: string;
   eventId?:          string;    // idempotency key — allows consumers to deduplicate redeliveries
+  customerId?:       string;    // AT&T customer ID — used by Power Automate to look up ISR assignment
+  customerName?:     string;    // AT&T customer display name
+  lineItems?:        LineItem[]; // order line items for ISR email detail
 }
 
 /** Sent to Events API for customer-ready status. */
@@ -279,10 +283,3 @@ export function buildRoutingKey(milestoneCode: string, orderId: string): string 
   return `${ROUTING_KEY_PREFIX}.${milestoneCode}.${orderId}`;
 }
 
-/** Production routing key patterns consumed by order-status-notifications-api. */
-export const PRODUCTION_ROUTING_PATTERNS = [
-  "SO_LINE.PO_RECEIVED.#",
-  "SO_LINE.PO_PARTIAL.#",
-  "SO_LINE_ID.PO_PARTIAL.#",
-  "SO_LINE_ID.PO_RECEIVED.#",
-];

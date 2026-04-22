@@ -1,19 +1,56 @@
 version: "3.9"
 
+# ---------------------------------------------------------------------------
+# TBX Event Simulator — Docker Compose
+# ---------------------------------------------------------------------------
+# Runs four services on an isolated bridge network (tbx-net):
+#
+#   rabbitmq   Message broker — receives events from simulator, delivers to API
+#   mongodb    Persistence — API stores all OrderEvents; survives restarts
+#   simulator  Event generator — publishes order lifecycle events to RabbitMQ
+#   api        REST API + webhook dispatcher — consumes RabbitMQ, writes MongoDB,
+#              pushes Events API payloads to Power Automate
+#
+# Service startup order is enforced via healthchecks:
+#   simulator waits for rabbitmq  (healthy)
+#   api       waits for rabbitmq  (healthy) + mongodb (healthy)
+#
+# This prevents the simulator or API from attempting AMQP/MongoDB connections
+# before the brokers are ready to accept them. Without healthcheck-based
+# depends_on, Docker only waits for the container to start — not for the
+# service inside to be ready.
+# ---------------------------------------------------------------------------
+
 services:
+
+  # ---------------------------------------------------------------------------
+  # RabbitMQ 3.13 with Management UI
+  # ---------------------------------------------------------------------------
+  # Uses the management variant so the HTTP management UI (port 15672) is
+  # available for inspecting queues, message rates, and bindings during dev.
+  #
+  # hostname is explicitly set because RabbitMQ uses the hostname as its node
+  # identity (rabbit@<hostname>). Quorum queues — used by the production main
+  # queue — require a stable node identity to persist their Raft log correctly.
+  # Without a fixed hostname, node identity changes on container restart and
+  # the quorum queue data volume becomes unreadable.
+  #
+  # The vhost "tbx" isolates simulator traffic from the default vhost,
+  # matching the RABBITMQ_URL vhost segment (/tbx).
+  # ---------------------------------------------------------------------------
   rabbitmq:
     image: rabbitmq:3.13-management
     container_name: tbx-rabbitmq
-    hostname: tbx-rabbitmq
+    hostname: tbx-rabbitmq            # fixed — required for quorum queue Raft log stability
     ports:
-      - "5672:5672"    # AMQP protocol
-      - "15672:15672"  # Management UI
+      - "5672:5672"                   # AMQP — used by simulator and API
+      - "15672:15672"                 # Management UI — http://localhost:15672
     environment:
       RABBITMQ_DEFAULT_USER: tbx_user
       RABBITMQ_DEFAULT_PASS: tbx_pass
-      RABBITMQ_DEFAULT_VHOST: tbx
+      RABBITMQ_DEFAULT_VHOST: tbx    # isolates simulator topology from default vhost
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - rabbitmq_data:/var/lib/rabbitmq  # persists queue definitions and messages across restarts
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -22,13 +59,24 @@ services:
     networks:
       - tbx-net
 
+  # ---------------------------------------------------------------------------
+  # MongoDB 7
+  # ---------------------------------------------------------------------------
+  # Stores all OrderEvent documents so they survive API restarts.
+  # On startup the API replays all persisted events to rebuild its in-memory
+  # order cache, ensuring the /api/orders and /api/events endpoints stay
+  # consistent after a restart.
+  #
+  # No authentication is configured — this is a local dev container only.
+  # The database name (orderStatusNotifications) matches production.
+  # ---------------------------------------------------------------------------
   mongodb:
     image: mongo:7
     container_name: tbx-mongodb
     ports:
-      - "27017:27017"  # MongoDB
+      - "27017:27017"                 # exposed for MongoDB Compass and mongosh access
     volumes:
-      - mongodb_data:/data/db
+      - mongodb_data:/data/db         # persists all collections across restarts
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
@@ -37,6 +85,20 @@ services:
     networks:
       - tbx-net
 
+  # ---------------------------------------------------------------------------
+  # Simulator
+  # ---------------------------------------------------------------------------
+  # Generates realistic AT&T TBX order lifecycle events and publishes them to
+  # RabbitMQ with production-style routing keys (SO_LINE.<MILESTONE>.<orderId>).
+  # Does not connect to MongoDB — write-only to the message broker.
+  #
+  # Waits for rabbitmq to pass its healthcheck before starting. Without this,
+  # the AMQP connect() call fails because the broker is not yet accepting
+  # connections even though the container is running.
+  #
+  # Override SIMULATOR_* env vars here to change scenario behaviour without
+  # touching .env (useful for CI or specific test runs).
+  # ---------------------------------------------------------------------------
   simulator:
     build:
       context: .
@@ -45,14 +107,31 @@ services:
     command: npm run start:simulator
     depends_on:
       rabbitmq:
-        condition: service_healthy
+        condition: service_healthy    # wait for broker to be fully ready, not just started
     environment:
-      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx
+      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx  # "rabbitmq" = Docker service hostname
       SIMULATOR_INTERVAL_MS: 3000
       SIMULATOR_ORDER_COUNT: 10
     networks:
       - tbx-net
 
+  # ---------------------------------------------------------------------------
+  # API
+  # ---------------------------------------------------------------------------
+  # Express REST API that consumes events from RabbitMQ, persists to MongoDB,
+  # serves production + debug HTTP endpoints, and pushes Events API webhook
+  # payloads to Power Automate.
+  #
+  # Waits for both rabbitmq AND mongodb to be healthy before starting because
+  # it connects to both on startup. Starting without MongoDB causes the event
+  # replay (cache rebuild) to fail; starting without RabbitMQ causes the
+  # subscribe() call to fail.
+  #
+  # MONGODB_URL uses the Docker service name "mongodb" as the hostname.
+  # This resolves to the container IP on the tbx-net bridge network.
+  # "localhost" would not work here — each container has its own network
+  # namespace so localhost only reaches the container itself.
+  # ---------------------------------------------------------------------------
   api:
     build:
       context: .
@@ -60,23 +139,37 @@ services:
     container_name: tbx-api
     command: npm run start:api
     ports:
-      - "3001:3001"
+      - "3001:3001"                   # REST API — also the ngrok tunnel target
     depends_on:
       rabbitmq:
-        condition: service_healthy
+        condition: service_healthy    # wait for broker
       mongodb:
-        condition: service_healthy
+        condition: service_healthy    # wait for database
     environment:
-      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx
-      MONGODB_URL: mongodb://mongodb:27017/tbx
+      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx  # Docker internal hostname
+      MONGODB_URL: mongodb://mongodb:27017/orderStatusNotifications  # Docker internal hostname
       API_PORT: 3001
     networks:
       - tbx-net
 
+# ---------------------------------------------------------------------------
+# Volumes
+# ---------------------------------------------------------------------------
+# Named volumes are managed by Docker and persist across `docker compose down`
+# (but not `docker compose down -v`). This means RabbitMQ queue definitions
+# and MongoDB event data survive container restarts and rebuilds.
+# ---------------------------------------------------------------------------
 volumes:
   rabbitmq_data:
   mongodb_data:
 
+# ---------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------
+# All four services share a single bridge network. Containers refer to each
+# other by service name (e.g. "rabbitmq", "mongodb") — Docker's embedded DNS
+# resolves these to container IPs automatically.
+# ---------------------------------------------------------------------------
 networks:
   tbx-net:
     driver: bridge
