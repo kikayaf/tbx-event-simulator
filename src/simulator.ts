@@ -1,9 +1,14 @@
 // ---------------------------------------------------------------------------
 // AT&T TBX Order Event Simulator
 // ---------------------------------------------------------------------------
-// Generates realistic TBX Oracle order lifecycle events and publishes them
-// to RabbitMQ, mirroring the event types confirmed by Barry Hammon and the
-// AT&T architecture / discovery documentation.
+// Generates realistic TBX Oracle order lifecycle events.
+//
+// Event flow:
+//   Simulator generates OrderEvent
+//     → Kafka topic tbx.order.events   (simulates TBX Oracle upstream source)
+//       → Kafka consumer (same process) bridges to RabbitMQ
+//         → RabbitMQ exchange wwt.order.milestone.change
+//           → API consumes and dispatches webhook
 //
 // Happy path:  BOOKED -> SHIPPED -> RECEIVED
 // Branches:    PARTIALLY_RECEIVED (partial fulfilment)
@@ -15,6 +20,13 @@
 import "dotenv/config";
 import { v4 as uuid } from "uuid";
 import { connect, publishEvent, disconnect } from "./rabbitmq";
+import {
+  connectProducer,
+  publishToKafka,
+  connectConsumer,
+  disconnectProducer,
+  disconnectConsumer,
+} from "./kafka";
 import {
   OrderStatus,
   HAPPY_PATH,
@@ -280,7 +292,18 @@ async function runSimulation(): Promise<void> {
   console.log(`  Partial-receive rate: ${(PARTIAL_RECEIVE_RATE * 100).toFixed(0)}%`);
   console.log("==============================================\n");
 
+  // Connect Kafka producer (event source) and RabbitMQ (event sink)
+  await connectProducer();
   await connect();
+
+  // Bridge: consume from Kafka topic → forward to RabbitMQ
+  connectConsumer(async (event) => {
+    const routingKey = buildRoutingKey(event.milestoneCode, event.orderId);
+    await publishEvent(routingKey, event);
+  }).catch((err) => {
+    console.error("[kafka] Consumer fatal error:", err);
+    process.exit(1);
+  });
 
   const orders: ActiveOrder[] = Array.from({ length: ORDER_COUNT }, (_, i) => ({
     orderId:   `ORD-${Date.now()}-${String(i + 1).padStart(4, "0")}`,
@@ -301,8 +324,8 @@ async function runSimulation(): Promise<void> {
     const exception = tryException(order.stepIndex);
     if (exception) {
       const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
-      await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
-      console.log(`[event] ${order.orderId}  ${exception}  (${evt.milestoneCode})  "${evt.exceptionDetail}"`);
+      await publishToKafka(evt);
+      console.log(`[kafka→rmq] ${order.orderId}  ${exception}  (${evt.milestoneCode})  "${evt.exceptionDetail}"`);
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -311,16 +334,16 @@ async function runSimulation(): Promise<void> {
     // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
     if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
       const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
-      await publishEvent(buildRoutingKey(dateEvt.milestoneCode, dateEvt.orderId), dateEvt);
-      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)  key=SO_LINE.${dateEvt.milestoneCode}.${dateEvt.orderId}`);
+      await publishToKafka(dateEvt);
+      console.log(`[kafka→rmq] ${order.orderId}  DATE_CHANGE  (digest batch)`);
       await sleep(INTERVAL_MS);
     }
 
     // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
     if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
       const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
-      await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
-      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.milestoneCode})  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      await publishToKafka(evt);
+      console.log(`[kafka→rmq] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.milestoneCode})  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -328,8 +351,8 @@ async function runSimulation(): Promise<void> {
 
     // --- Normal happy-path progression -------------------------------------
     const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
-    await publishEvent(buildRoutingKey(evt.milestoneCode, evt.orderId), evt);
-    console.log(`[event] ${order.orderId}  ${status}  (${evt.milestoneCode})`);
+    await publishToKafka(evt);
+    console.log(`[kafka→rmq] ${order.orderId}  ${status}  (${evt.milestoneCode})`);
 
     order.stepIndex++;
     if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
@@ -338,6 +361,8 @@ async function runSimulation(): Promise<void> {
   }
 
   console.log("\n[simulator] All orders completed. Shutting down.");
+  await disconnectConsumer();
+  await disconnectProducer();
   await disconnect();
 }
 

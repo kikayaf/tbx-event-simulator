@@ -16,35 +16,36 @@ The simulator's role in the product: generates realistic AT&T TBX order events t
 ---
 
 ## What This Is
-A proof-of-concept that simulates TBX Oracle order events flowing through RabbitMQ and exposed via a REST API aligned to production **order-status-notifications-api v1.1.3**. This is NOT connected to any real AT&T systems. The simulator generates fake but realistic order lifecycle events using production-matching RabbitMQ topology, routing keys, MongoDB collections, and webhook payload shapes.
+A proof-of-concept that simulates TBX Oracle order events streaming through **Kafka → RabbitMQ** and exposed via a REST API aligned to production **order-status-notifications-api v1.1.3**. This is NOT connected to any real AT&T systems. The simulator generates fake but realistic order lifecycle events using production-matching Kafka topics, RabbitMQ topology, routing keys, MongoDB collections, and webhook payload shapes.
 
 ## Architecture
-- **Event Simulator** (`src/simulator.ts`) — Generates order events, maps statuses to production milestone codes, publishes to RabbitMQ with `SO_LINE.<MILESTONE>.<orderId>` routing keys
-- **RabbitMQ** — Topic exchange `wwt.order.milestone.change` with quorum queue; routing keys `SO_LINE.#` and `SO_LINE_ID.#`
+- **Event Simulator** (`src/simulator.ts`) — Generates order events, maps statuses to production milestone codes, publishes to Kafka topic `tbx.order.events` (keyed by `orderId`), and runs an internal Kafka→RabbitMQ bridge consumer
+- **Kafka** (`src/kafka.ts`) — Single-node KRaft broker (no Zookeeper); topic `tbx.order.events`; Admin client pre-creates topic on startup; simulator consumes and forwards to RabbitMQ
+- **RabbitMQ** — Topic exchange `wwt.order.milestone.change` with quorum queue; routing keys `SO_LINE.#` and `SO_LINE_ID.#`; receives events from the simulator bridge
 - **REST API** (`src/api.ts`) — Express server that consumes events from RabbitMQ, persists to MongoDB, serves production + debug endpoints, and fires production-shaped Events API webhook payloads to Power Automate
 - **MongoDB** (`src/db.ts`) — Database `orderStatusNotifications`; four collections: `orderEvents`, `orderDetail`, `subscriber`, `wwtCache`
 - **Shared types** (`src/types.ts`) — OrderStatus enum, MilestoneCode enum, STATUS_TO_MILESTONE map, Events API payload interfaces, RabbitMQ constants
 - **RabbitMQ client** (`src/rabbitmq.ts`) — Connection manager with retry logic, production topology setup, publish/subscribe helpers
-- **ngrok** — Secure public tunnel exposing the local API (`:3001`) so Power Automate can reach it
 - **Power Automate** — Downstream consumer triggered by webhook; receives production Events API shaped payloads; branches on `orderStatus` to send emails and write to SharePoint
 
 ## Tech Stack
 - TypeScript, Node.js 20+
 - Express (REST API)
+- KafkaJS (Kafka producer, consumer, Admin client)
 - amqplib (RabbitMQ client)
 - ExcelJS (Excel export for `/export-order-changes/:batchId`)
 - Mongoose (MongoDB ODM)
 - dotenv (environment variable loading from `.env`)
-- Docker Compose (RabbitMQ + MongoDB + app containers)
+- Docker Compose (Kafka + RabbitMQ + MongoDB + app containers)
 
 ## Running
 ```bash
 # Full stack via Docker
 docker compose up --build
 
-# Local dev (RabbitMQ + MongoDB in Docker, app code native)
+# Local dev (Kafka + RabbitMQ + MongoDB in Docker, app code native)
 cp .env.example .env          # configure API_PORT, SELLER_NAME, etc.
-docker compose up rabbitmq mongodb -d
+docker compose up kafka rabbitmq mongodb -d
 npm install
 npm run dev:all
 ```
@@ -96,6 +97,12 @@ Exception events (terminal): PAYMENT_FAILED | OUT_OF_STOCK | SHIPPING_DELAYED | 
 | DATE_CHANGE         | DATE_CHANGE              | date-change          |
 | Exceptions          | (same as status name)    | —                    |
 
+## Kafka Topology
+- Broker: single-node KRaft (no Zookeeper), port `9092`
+- Topic: `tbx.order.events` (1 partition, RF 1; auto-created by Admin client on simulator startup)
+- Message key: `orderId` (preserves per-order event ordering)
+- Consumer group: `tbx-simulator-bridge` (simulator's internal Kafka→RabbitMQ bridge)
+
 ## RabbitMQ Topology (aligned to production)
 - Exchange: `wwt.order.milestone.change` (topic, durable)
 - Queue: `wwt.order-status-notifications-api.order.status.change` (quorum, durable)
@@ -118,25 +125,18 @@ The webhook now sends production-shaped Events API payloads, not raw OrderEvent 
 
 ## Environment Variables
 See `.env.example` for all configurable values. Key ones:
+- `KAFKA_BROKERS` — Comma-separated Kafka broker addresses (default: `localhost:9092`; Docker: `kafka:9092`)
+- `KAFKA_TOPIC` — Kafka topic name (default: `tbx.order.events`)
 - `RABBITMQ_URL` — AMQP connection string
 - `MONGODB_URL` — MongoDB connection (default database: `orderStatusNotifications`)
 - `SIMULATOR_ORDER_COUNT`, `SIMULATOR_INTERVAL_MS`, `SIMULATOR_EXCEPTION_RATE`, `SIMULATOR_DATE_CHANGE_RATE`, `SIMULATOR_PARTIAL_RECEIVE_RATE`
 - `API_PORT` — REST API port (default: 3001)
 - `SELLER_NAME` — Seller name in webhook payloads (default: `AT&T TBX`)
 - `SELLER_BRAND` — Brand identifier in webhook payloads: `telcobuy` or `wwt` (default: `telcobuy`)
-- `API_FORWARD_URL` — Base URL for export links in webhook payloads; set to ngrok URL when using Power Automate
+- `API_FORWARD_URL` — Base URL for export links in webhook payloads
 - `MANAGE_SUBSCRIPTIONS_URL` — Optional URL included in `emailSettings` of webhook payloads
 - `API_KEY` — Optional; if set, requires `x-api-key` header on all `/api/*` requests
 - `POWER_AUTOMATE_WEBHOOK_URL` — Power Automate HTTP trigger URL; leave blank to disable
-
-## ngrok (External Access)
-The API runs on `localhost:3001` by default. ngrok creates a public HTTPS tunnel so Power Automate can reach it.
-- Install: https://ngrok.com/docs/getting-started/
-- Run: `ngrok http 3001`
-- Inspect traffic: http://localhost:4040
-- After starting ngrok, set `API_FORWARD_URL` to the ngrok HTTPS URL in `.env` — this ensures export links in date-change webhook payloads point to the correct public URL
-- The free plan generates a new URL on each restart — update `API_FORWARD_URL` and `POWER_AUTOMATE_WEBHOOK_URL` in `.env` accordingly
-- Use a static domain (ngrok dashboard → Cloud Edge → Domains) to avoid URL changes
 
 ## Power Automate Integration
 The API fires webhook payloads shaped to match the production Events API contract:

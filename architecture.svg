@@ -1,21 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1720" width="900" height="1720" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1880" width="900" height="1880" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif">
   <defs>
-    <!-- Arrow: downward (triangle points along +x axis; orient=auto rotates to line direction) -->
     <marker id="arrowDown" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
       <polygon points="0 0, 10 3.5, 0 7" fill="#ffffff" />
     </marker>
-    <!-- Arrow: rightward -->
     <marker id="arrowRight" markerWidth="8" markerHeight="7" refX="8" refY="3.5" orient="auto">
       <polygon points="0 0, 8 3.5, 0 7" fill="#ffffff" />
     </marker>
 
-    <!-- ── ICONS ────────────────────────────────────────────────── -->
-
-    <!-- Terminal / Node.js (Event Simulator) -->
+    <!-- Terminal / Node.js -->
     <symbol id="icon-terminal" viewBox="0 0 24 24">
       <rect x="2" y="3" width="20" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <polyline points="8,9 12,13 8,17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       <line x1="13" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Kafka -->
+    <symbol id="icon-kafka" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="2.5" fill="currentColor"/>
+      <circle cx="5"  cy="7"  r="2"   fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="5"  cy="17" r="2"   fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="19" cy="7"  r="2"   fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="19" cy="17" r="2"   fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <line x1="9.6"  y1="10.7" x2="6.8"  y2="8.4"  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="9.6"  y1="13.3" x2="6.8"  y2="15.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="14.4" y1="10.7" x2="17.2" y2="8.4"  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="14.4" y1="13.3" x2="17.2" y2="15.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </symbol>
 
     <!-- Rabbit (RabbitMQ) -->
@@ -45,12 +54,6 @@
       <line x1="9.5" y1="13" x2="14.5" y2="13" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.6"/>
     </symbol>
 
-    <!-- Shield + check (ngrok secure tunnel) -->
-    <symbol id="icon-shield" viewBox="0 0 24 24">
-      <path d="M12 2 L4 6 L4 12 C4 16.4 7.4 20.5 12 22 C16.6 20.5 20 16.4 20 12 L20 6 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>
-      <polyline points="9,12 11,14 15,10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-
     <!-- Lightning bolt (Power Automate) -->
     <symbol id="icon-lightning" viewBox="0 0 24 24">
       <polygon points="13,2 3,14 12,14 11,22 21,10 12,10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
@@ -65,210 +68,204 @@
       <line x1="8.4" y1="13.1" x2="15.6" y2="17.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </symbol>
 
-    <!-- Envelope (Email / Outlook) -->
+    <!-- Envelope (Email) -->
     <symbol id="icon-email" viewBox="0 0 24 24">
       <rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <polyline points="2,4 12,13 22,4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
     </symbol>
   </defs>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
-       BACKGROUND
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect width="900" height="1720" fill="#0d1117"/>
+  <!-- BACKGROUND -->
+  <rect width="900" height="1880" fill="#0d1117"/>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
+  <!-- ═══════════════════════════════════════════════════════════════
        LAYER 1 — SIMULATOR   y=30, h=160
-  ══════════════════════════════════════════════════════════════════════ -->
+  ════════════════════════════════════════════════════════════════════ -->
   <rect x="30" y="30" width="840" height="160" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
   <rect x="30" y="30" width="840" height="36" rx="12" fill="rgba(74,158,255,0.18)"/>
   <rect x="30" y="54"  width="840" height="12" fill="rgba(74,158,255,0.18)"/>
   <text x="450" y="53" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">SIMULATOR</text>
 
-  <!-- Event Simulator box -->
   <rect x="260" y="74" width="380" height="102" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
   <rect x="260" y="74" width="3"   height="102" rx="2" fill="#4a9eff"/>
-  <!-- icon + title (group center x=450) -->
-  <!-- "Event Simulator" ~15 chars × 8.5 = 127px → group=22+6+127=155 → left=450-77=373 -->
   <use href="#icon-terminal" x="373" y="81" width="22" height="22" color="#4a9eff"/>
   <text x="401" y="97" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Event Simulator</text>
   <text x="450" y="116" text-anchor="middle" font-size="13" fill="#8b949e">(TypeScript / Node.js)</text>
-  <text x="450" y="138" text-anchor="middle" font-size="13" fill="#c9d1d9">Simulates TBX Oracle ERP order lifecycle events</text>
+  <text x="450" y="138" text-anchor="middle" font-size="13" fill="#c9d1d9">Generates TBX Oracle order lifecycle events</text>
+  <text x="450" y="158" text-anchor="middle" font-size="13" fill="#c9d1d9">Publishes to Kafka · Bridges Kafka → RabbitMQ</text>
 
-  <!-- ── GAP 1  y=190→250 ── -->
+  <!-- GAP 1: Simulator → Kafka -->
   <line x1="450" y1="192" x2="450" y2="246" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
-  <rect x="357" y="210" width="186" height="24" rx="4" fill="#161b22"/>
-  <text x="450" y="227" text-anchor="middle" font-size="13" fill="#58a6ff">publishes events</text>
+  <rect x="316" y="210" width="268" height="24" rx="4" fill="#161b22"/>
+  <text x="450" y="227" text-anchor="middle" font-size="13" fill="#58a6ff">publishes OrderEvents (keyed by orderId)</text>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
-       LAYER 2 — MESSAGE BROKER   y=250, h=180
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect x="30" y="250" width="840" height="180" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <rect x="30" y="250" width="840" height="36" rx="12" fill="rgba(255,102,0,0.22)"/>
-  <rect x="30" y="274" width="840" height="12"  fill="rgba(255,102,0,0.22)"/>
-  <text x="450" y="273" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">MESSAGE BROKER</text>
+  <!-- ═══════════════════════════════════════════════════════════════
+       LAYER 2 — EVENT STREAM (KAFKA)   y=250, h=190
+  ════════════════════════════════════════════════════════════════════ -->
+  <rect x="30" y="250" width="840" height="190" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="30" y="250" width="840" height="36" rx="12" fill="rgba(25,118,210,0.25)"/>
+  <rect x="30" y="274" width="840" height="12"  fill="rgba(25,118,210,0.25)"/>
+  <text x="450" y="273" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">EVENT STREAM</text>
 
-  <!-- RabbitMQ box -->
-  <rect x="240" y="294" width="420" height="124" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="240" y="294" width="3"   height="124" rx="2" fill="#FF6600"/>
-  <!-- "RabbitMQ" ~8 chars → group=22+6+68=96 → left=451-48=403 -->
-  <use href="#icon-rabbit" x="403" y="302" width="22" height="22" color="#FF6600"/>
-  <text x="431" y="317" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">RabbitMQ</text>
-  <text x="451" y="336" text-anchor="middle" font-size="13" fill="#8b949e">(topic exchange)</text>
-  <text x="451" y="358" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Exchange : tbx.events</text>
-  <text x="451" y="378" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Queue    : tbx.events.all</text>
-  <text x="451" y="398" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Queue    : tbx.events.exceptions</text>
+  <rect x="200" y="294" width="500" height="134" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="200" y="294" width="3"   height="134" rx="2" fill="#1976d2"/>
+  <use href="#icon-kafka" x="366" y="302" width="22" height="22" color="#1976d2"/>
+  <text x="394" y="318" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Apache Kafka</text>
+  <text x="450" y="337" text-anchor="middle" font-size="13" fill="#8b949e">(KRaft mode — single node, no Zookeeper)</text>
+  <text x="450" y="359" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Topic     : tbx.order.events</text>
+  <text x="450" y="379" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Partition : 1  ·  Key : orderId</text>
+  <text x="450" y="399" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Port      : 9092</text>
 
-  <!-- ── GAP 2  y=430→490 ── -->
-  <line x1="450" y1="432" x2="450" y2="486" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
-  <rect x="358" y="450" width="184" height="24" rx="4" fill="#161b22"/>
-  <text x="450" y="467" text-anchor="middle" font-size="13" fill="#58a6ff">consumes events</text>
+  <!-- GAP 2: Kafka → RabbitMQ -->
+  <line x1="450" y1="442" x2="450" y2="496" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
+  <rect x="290" y="460" width="320" height="24" rx="4" fill="#161b22"/>
+  <text x="450" y="477" text-anchor="middle" font-size="13" fill="#58a6ff">simulator bridges → SO_LINE.&#60;MILESTONE&#62;.&#60;orderId&#62;</text>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
-       LAYER 3 — API & PERSISTENCE   y=490, h=200
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect x="30" y="490" width="840" height="200" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <rect x="30" y="490" width="840" height="36" rx="12" fill="rgba(0,120,212,0.22)"/>
-  <rect x="30" y="514" width="840" height="12"  fill="rgba(0,120,212,0.22)"/>
-  <text x="450" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">API &amp; PERSISTENCE</text>
+  <!-- ═══════════════════════════════════════════════════════════════
+       LAYER 3 — MESSAGE BROKER (RABBITMQ)   y=500, h=200
+  ════════════════════════════════════════════════════════════════════ -->
+  <rect x="30" y="500" width="840" height="200" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="30" y="500" width="840" height="36" rx="12" fill="rgba(255,102,0,0.22)"/>
+  <rect x="30" y="524" width="840" height="12"  fill="rgba(255,102,0,0.22)"/>
+  <text x="450" y="522" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">MESSAGE BROKER</text>
 
-  <!-- REST API box (left)  x=95, w=340, center=265 -->
-  <rect x="95"  y="514" width="340" height="162" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="95"  y="514" width="3"   height="162" rx="2" fill="#0078d4"/>
-  <!-- "REST API" ~8 chars → group=96 → left=265-48=217 -->
-  <use href="#icon-server" x="217" y="522" width="22" height="22" color="#0078d4"/>
-  <text x="245" y="538" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">REST API</text>
-  <text x="265" y="557" text-anchor="middle" font-size="13" fill="#8b949e">(Express / Node.js)</text>
-  <text x="265" y="580" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Port: 3001</text>
-  <text x="265" y="600" text-anchor="middle" font-size="13" fill="#c9d1d9">Ingests events</text>
-  <text x="265" y="620" text-anchor="middle" font-size="13" fill="#c9d1d9">Fires webhook trigger</text>
-  <text x="265" y="640" text-anchor="middle" font-size="13" fill="#c9d1d9">Serves REST endpoints</text>
-  <text x="265" y="660" text-anchor="middle" font-size="13" fill="#c9d1d9">Rebuilds order cache on start</text>
+  <rect x="200" y="536" width="500" height="152" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="200" y="536" width="3"   height="152" rx="2" fill="#FF6600"/>
+  <use href="#icon-rabbit" x="366" y="544" width="22" height="22" color="#FF6600"/>
+  <text x="394" y="560" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">RabbitMQ</text>
+  <text x="450" y="579" text-anchor="middle" font-size="13" fill="#8b949e">(topic exchange · Management UI: localhost:15672)</text>
+  <text x="450" y="601" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Exchange : wwt.order.milestone.change</text>
+  <text x="450" y="621" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Queue    : wwt.order-status-notifications-api…</text>
+  <text x="450" y="641" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Binding  : SO_LINE.#  ·  SO_LINE_ID.#</text>
+  <text x="450" y="661" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">DLX / DLQ on nack</text>
 
-  <!-- MongoDB box (right)  x=465, w=280, center=605 -->
-  <rect x="465" y="514" width="280" height="162" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="465" y="514" width="3"   height="162" rx="2" fill="#47A248"/>
-  <!-- "MongoDB" ~7 chars → group=87 → left=605-43=562 -->
-  <use href="#icon-mongodb" x="562" y="522" width="22" height="22" color="#47A248"/>
-  <text x="590" y="538" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">MongoDB</text>
-  <text x="605" y="557" text-anchor="middle" font-size="13" fill="#8b949e">(Docker)</text>
-  <text x="605" y="580" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Database   : tbx</text>
-  <text x="605" y="600" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Collection : orderevents</text>
-  <text x="605" y="620" text-anchor="middle" font-size="13" fill="#c9d1d9">Persists across restarts</text>
+  <!-- GAP 3: RabbitMQ → API -->
+  <line x1="450" y1="702" x2="450" y2="756" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
+  <rect x="358" y="720" width="184" height="24" rx="4" fill="#161b22"/>
+  <text x="450" y="737" text-anchor="middle" font-size="13" fill="#58a6ff">consumes events</text>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       LAYER 4 — API & PERSISTENCE   y=760, h=200
+  ════════════════════════════════════════════════════════════════════ -->
+  <rect x="30" y="760" width="840" height="200" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="30" y="760" width="840" height="36" rx="12" fill="rgba(0,120,212,0.22)"/>
+  <rect x="30" y="784" width="840" height="12"  fill="rgba(0,120,212,0.22)"/>
+  <text x="450" y="778" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">API &amp; PERSISTENCE</text>
+
+  <!-- REST API box  center=265 -->
+  <rect x="95"  y="784" width="340" height="162" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="95"  y="784" width="3"   height="162" rx="2" fill="#0078d4"/>
+  <use href="#icon-server" x="217" y="792" width="22" height="22" color="#0078d4"/>
+  <text x="245" y="808" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">REST API</text>
+  <text x="265" y="827" text-anchor="middle" font-size="13" fill="#8b949e">(Express / Node.js · Port: 3001)</text>
+  <text x="265" y="850" text-anchor="middle" font-size="13" fill="#c9d1d9">Ingests events from RabbitMQ</text>
+  <text x="265" y="870" text-anchor="middle" font-size="13" fill="#c9d1d9">POSTs webhook payloads to Power Automate</text>
+  <text x="265" y="890" text-anchor="middle" font-size="13" fill="#c9d1d9">Serves REST endpoints</text>
+  <text x="265" y="910" text-anchor="middle" font-size="13" fill="#c9d1d9">Rebuilds order cache on restart</text>
+
+  <!-- MongoDB box  center=605 -->
+  <rect x="465" y="784" width="280" height="162" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="465" y="784" width="3"   height="162" rx="2" fill="#47A248"/>
+  <use href="#icon-mongodb" x="562" y="792" width="22" height="22" color="#47A248"/>
+  <text x="590" y="808" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">MongoDB</text>
+  <text x="605" y="827" text-anchor="middle" font-size="13" fill="#8b949e">(Port: 27017)</text>
+  <text x="605" y="850" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">DB : orderStatusNotifications</text>
+  <text x="605" y="870" text-anchor="middle" font-size="13" fill="#c9d1d9">Persists events across restarts</text>
+  <text x="605" y="890" text-anchor="middle" font-size="13" fill="#c9d1d9">4 collections: orderEvents,</text>
+  <text x="605" y="910" text-anchor="middle" font-size="13" fill="#c9d1d9">orderDetail, subscriber, wwtCache</text>
 
   <!-- Horizontal arrow REST API → MongoDB -->
-  <rect x="425" y="582" width="52" height="18" rx="3" fill="#161b22"/>
-  <text x="451" y="595" text-anchor="middle" font-size="11" fill="#58a6ff">persist</text>
-  <line x1="437" y1="607" x2="460" y2="607" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowRight)"/>
+  <rect x="425" y="852" width="52" height="18" rx="3" fill="#161b22"/>
+  <text x="451" y="865" text-anchor="middle" font-size="11" fill="#58a6ff">persist</text>
+  <line x1="437" y1="877" x2="460" y2="877" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowRight)"/>
 
-  <!-- ── GAP 3  y=690→750 ── -->
-  <line x1="450" y1="692" x2="450" y2="746" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
-  <rect x="279" y="709" width="342" height="24" rx="4" fill="#161b22"/>
-  <text x="450" y="726" text-anchor="middle" font-size="13" fill="#58a6ff">POST webhook · via ngrok tunnel</text>
+  <!-- GAP 4: API → Power Automate (direct webhook, no tunnel) -->
+  <line x1="450" y1="962" x2="450" y2="1016" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
+  <rect x="268" y="979" width="364" height="24" rx="4" fill="#161b22"/>
+  <text x="450" y="996" text-anchor="middle" font-size="13" fill="#58a6ff">POST webhook · Events API payload (HTTPS)</text>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
-       LAYER 4 — TUNNEL   y=750, h=140
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect x="30" y="750" width="840" height="140" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <rect x="30" y="750" width="840" height="36" rx="12" fill="rgba(0,180,216,0.22)"/>
-  <rect x="30" y="774" width="840" height="12"  fill="rgba(0,180,216,0.22)"/>
-  <text x="450" y="768" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">TUNNEL</text>
-
-  <!-- ngrok box -->
-  <rect x="260" y="774" width="380" height="102" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="260" y="774" width="3"   height="102" rx="2" fill="#00b4d8"/>
-  <!-- "ngrok" ~5 chars → group=70 → left=450-35=415 -->
-  <use href="#icon-shield" x="415" y="782" width="22" height="22" color="#00b4d8"/>
-  <text x="443" y="797" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">ngrok</text>
-  <text x="450" y="817" text-anchor="middle" font-size="13" fill="#c9d1d9">Secure public HTTPS tunnel</text>
-  <text x="450" y="837" text-anchor="middle" font-size="13" fill="#c9d1d9">Exposes localhost:3001 publicly</text>
-  <text x="450" y="857" text-anchor="middle" font-size="13" fill="#c9d1d9" font-family="'Courier New', Courier, monospace">Inspector : http://localhost:4040</text>
-
-  <!-- ── GAP 4  y=890→950 ── -->
-  <line x1="450" y1="892" x2="450" y2="946" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
-  <rect x="265" y="909" width="370" height="24" rx="4" fill="#161b22"/>
-  <text x="450" y="926" text-anchor="middle" font-size="13" fill="#58a6ff">GET /api/events · via ngrok URL</text>
-
-  <!-- ═══════════════════════════════════════════════════════════════════
-       LAYER 5 — DOWNSTREAM CONSUMER   y=950, h=560
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect x="30" y="950" width="840" height="560" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <rect x="30" y="950" width="840" height="36" rx="12" fill="rgba(116,39,116,0.28)"/>
-  <rect x="30" y="974" width="840" height="12"  fill="rgba(116,39,116,0.28)"/>
-  <text x="450" y="973" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">DOWNSTREAM CONSUMER</text>
+  <!-- ═══════════════════════════════════════════════════════════════
+       LAYER 5 — DOWNSTREAM CONSUMER   y=1020, h=580
+  ════════════════════════════════════════════════════════════════════ -->
+  <rect x="30" y="1020" width="840" height="580" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="30" y="1020" width="840" height="36" rx="12" fill="rgba(116,39,116,0.28)"/>
+  <rect x="30" y="1044" width="840" height="12"  fill="rgba(116,39,116,0.28)"/>
+  <text x="450" y="1043" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="2">DOWNSTREAM CONSUMER</text>
 
   <!-- Power Automate box -->
-  <rect x="240" y="980" width="420" height="170" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="240" y="980" width="3"   height="170" rx="2" fill="#742774"/>
-  <!-- "Power Automate" ~14 chars → group=147 → left=450-73=377 -->
-  <use href="#icon-lightning" x="377" y="988" width="22" height="22" color="#742774"/>
-  <text x="405" y="1004" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Power Automate</text>
-  <text x="450" y="1023" text-anchor="middle" font-size="13" fill="#8b949e">(HTTP Request trigger)</text>
-  <text x="450" y="1048" text-anchor="middle" font-size="13" fill="#c9d1d9">1. Wakes up on webhook POST</text>
-  <text x="450" y="1070" text-anchor="middle" font-size="13" fill="#c9d1d9">2. Fetches events via ngrok</text>
-  <text x="450" y="1092" text-anchor="middle" font-size="13" fill="#c9d1d9">3. Processes and routes events</text>
-  <text x="450" y="1114" text-anchor="middle" font-size="13" fill="#8b949e">Writes to SharePoint · Sends email notifications</text>
-  <text x="450" y="1134" text-anchor="middle" font-size="13" fill="#8b949e">Stores event history for audit trail</text>
+  <rect x="240" y="1050" width="420" height="170" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="240" y="1050" width="3"   height="170" rx="2" fill="#742774"/>
+  <use href="#icon-lightning" x="377" y="1058" width="22" height="22" color="#742774"/>
+  <text x="405" y="1074" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Power Automate</text>
+  <text x="450" y="1093" text-anchor="middle" font-size="13" fill="#8b949e">(HTTP Request trigger · public webhook URL)</text>
+  <text x="450" y="1118" text-anchor="middle" font-size="13" fill="#c9d1d9">1. Wakes up on webhook POST</text>
+  <text x="450" y="1140" text-anchor="middle" font-size="13" fill="#c9d1d9">2. Branches on orderStatus</text>
+  <text x="450" y="1162" text-anchor="middle" font-size="13" fill="#c9d1d9">3. Routes to SharePoint / Email</text>
+  <text x="450" y="1184" text-anchor="middle" font-size="13" fill="#8b949e">Writes to SharePoint · Sends email notifications</text>
+  <text x="450" y="1204" text-anchor="middle" font-size="13" fill="#8b949e">Stores event history for audit trail</text>
 
-  <!-- Diagonal arrows: Power Automate → SharePoint and Email -->
-  <!-- SharePoint center x=295, Email center x=605, PA bottom ~y=1152 -->
-  <line x1="360" y1="1152" x2="295" y2="1208" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
-  <line x1="540" y1="1152" x2="605" y2="1208" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
+  <!-- Arrows: Power Automate → SharePoint / Email -->
+  <line x1="360" y1="1222" x2="295" y2="1278" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
+  <line x1="540" y1="1222" x2="605" y2="1278" stroke="#ffffff" stroke-width="2" marker-end="url(#arrowDown)"/>
 
-  <!-- SharePoint box  x=185, w=220, center=295 -->
-  <rect x="185" y="1208" width="220" height="120" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="185" y="1208" width="3"   height="120" rx="2" fill="#036c70"/>
-  <!-- "SharePoint" ~10 chars → group=113 → left=295-56=239 -->
-  <use href="#icon-sharepoint" x="239" y="1216" width="22" height="22" color="#036c70"/>
-  <text x="267" y="1232" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">SharePoint</text>
-  <text x="295" y="1252" text-anchor="middle" font-size="13" fill="#8b949e">Microsoft 365</text>
-  <text x="295" y="1274" text-anchor="middle" font-size="13" fill="#c9d1d9">Writes event list</text>
-  <text x="295" y="1294" text-anchor="middle" font-size="13" fill="#c9d1d9">Stores event history</text>
+  <!-- SharePoint  center=295 -->
+  <rect x="185" y="1278" width="220" height="120" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="185" y="1278" width="3"   height="120" rx="2" fill="#036c70"/>
+  <use href="#icon-sharepoint" x="239" y="1286" width="22" height="22" color="#036c70"/>
+  <text x="267" y="1302" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">SharePoint</text>
+  <text x="295" y="1322" text-anchor="middle" font-size="13" fill="#8b949e">Microsoft 365</text>
+  <text x="295" y="1344" text-anchor="middle" font-size="13" fill="#c9d1d9">Writes event list</text>
+  <text x="295" y="1364" text-anchor="middle" font-size="13" fill="#c9d1d9">Stores event history</text>
 
-  <!-- Email / Outlook box  x=495, w=220, center=605 -->
-  <rect x="495" y="1208" width="220" height="120" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
-  <rect x="495" y="1208" width="3"   height="120" rx="2" fill="#0078d4"/>
-  <!-- "Email / Outlook" ~15 chars → group=155 → left=605-77=528 -->
-  <use href="#icon-email" x="528" y="1216" width="22" height="22" color="#0078d4"/>
-  <text x="556" y="1232" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Email / Outlook</text>
-  <text x="605" y="1252" text-anchor="middle" font-size="13" fill="#8b949e">Microsoft 365</text>
-  <text x="605" y="1274" text-anchor="middle" font-size="13" fill="#c9d1d9">Sends notifications</text>
-  <text x="605" y="1294" text-anchor="middle" font-size="13" fill="#c9d1d9">Order status alerts</text>
+  <!-- Email  center=605 -->
+  <rect x="495" y="1278" width="220" height="120" rx="8" fill="#1c2128" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+  <rect x="495" y="1278" width="3"   height="120" rx="2" fill="#0078d4"/>
+  <use href="#icon-email" x="528" y="1286" width="22" height="22" color="#0078d4"/>
+  <text x="556" y="1302" text-anchor="start" font-size="15" font-weight="700" fill="#ffffff">Email / Outlook</text>
+  <text x="605" y="1322" text-anchor="middle" font-size="13" fill="#8b949e">Microsoft 365</text>
+  <text x="605" y="1344" text-anchor="middle" font-size="13" fill="#c9d1d9">Sends notifications</text>
+  <text x="605" y="1364" text-anchor="middle" font-size="13" fill="#c9d1d9">Order status alerts</text>
 
-  <!-- ═══════════════════════════════════════════════════════════════════
-       FOOTER LEGEND   y=1550
-  ══════════════════════════════════════════════════════════════════════ -->
-  <rect x="30" y="1550" width="840" height="148" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <text x="450" y="1574" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="1">COMPONENT LEGEND</text>
+  <!-- ═══════════════════════════════════════════════════════════════
+       FOOTER LEGEND   y=1620
+  ════════════════════════════════════════════════════════════════════ -->
+  <rect x="30" y="1620" width="840" height="238" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <text x="450" y="1644" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff" letter-spacing="1">COMPONENT LEGEND</text>
 
   <!-- Row 1 -->
-  <use href="#icon-terminal"   x="56"  y="1582" width="16" height="16" color="#4a9eff"/>
-  <text x="78"  y="1595" font-size="13" fill="#c9d1d9">Event Simulator</text>
+  <use href="#icon-terminal"   x="56"  y="1652" width="16" height="16" color="#4a9eff"/>
+  <text x="78"  y="1665" font-size="13" fill="#c9d1d9">Event Simulator</text>
 
-  <use href="#icon-rabbit"     x="206" y="1582" width="16" height="16" color="#FF6600"/>
-  <text x="228" y="1595" font-size="13" fill="#c9d1d9">RabbitMQ</text>
+  <use href="#icon-kafka"      x="226" y="1652" width="16" height="16" color="#1976d2"/>
+  <text x="248" y="1665" font-size="13" fill="#c9d1d9">Apache Kafka</text>
 
-  <use href="#icon-server"     x="346" y="1582" width="16" height="16" color="#0078d4"/>
-  <text x="368" y="1595" font-size="13" fill="#c9d1d9">REST API</text>
+  <use href="#icon-rabbit"     x="396" y="1652" width="16" height="16" color="#FF6600"/>
+  <text x="418" y="1665" font-size="13" fill="#c9d1d9">RabbitMQ</text>
 
-  <use href="#icon-mongodb"    x="476" y="1582" width="16" height="16" color="#47A248"/>
-  <text x="498" y="1595" font-size="13" fill="#c9d1d9">MongoDB</text>
-
-  <use href="#icon-shield"     x="606" y="1582" width="16" height="16" color="#00b4d8"/>
-  <text x="628" y="1595" font-size="13" fill="#c9d1d9">ngrok</text>
+  <use href="#icon-server"     x="566" y="1652" width="16" height="16" color="#0078d4"/>
+  <text x="588" y="1665" font-size="13" fill="#c9d1d9">REST API</text>
 
   <!-- Row 2 -->
-  <use href="#icon-lightning"  x="56"  y="1612" width="16" height="16" color="#742774"/>
-  <text x="78"  y="1625" font-size="13" fill="#c9d1d9">Power Automate</text>
+  <use href="#icon-mongodb"    x="56"  y="1682" width="16" height="16" color="#47A248"/>
+  <text x="78"  y="1695" font-size="13" fill="#c9d1d9">MongoDB</text>
 
-  <use href="#icon-sharepoint" x="206" y="1612" width="16" height="16" color="#036c70"/>
-  <text x="228" y="1625" font-size="13" fill="#c9d1d9">SharePoint</text>
+  <use href="#icon-lightning"  x="226" y="1682" width="16" height="16" color="#742774"/>
+  <text x="248" y="1695" font-size="13" fill="#c9d1d9">Power Automate</text>
 
-  <use href="#icon-email"      x="346" y="1612" width="16" height="16" color="#0078d4"/>
-  <text x="368" y="1625" font-size="13" fill="#c9d1d9">Email / Outlook</text>
+  <use href="#icon-sharepoint" x="396" y="1682" width="16" height="16" color="#036c70"/>
+  <text x="418" y="1695" font-size="13" fill="#c9d1d9">SharePoint</text>
+
+  <use href="#icon-email"      x="566" y="1682" width="16" height="16" color="#0078d4"/>
+  <text x="588" y="1695" font-size="13" fill="#c9d1d9">Email / Outlook</text>
+
+  <!-- Flow summary -->
+  <rect x="56" y="1710" width="788" height="1" fill="#30363d"/>
+  <text x="450" y="1732" text-anchor="middle" font-size="12" fill="#8b949e" font-weight="600">EVENT FLOW</text>
+  <text x="450" y="1752" text-anchor="middle" font-size="12" fill="#6e7681">
+    Simulator → Kafka (tbx.order.events) → RabbitMQ (wwt.order.milestone.change) → API → Power Automate
+  </text>
 
   <!-- Footer note -->
-  <text x="450" y="1668" text-anchor="middle" font-size="13" fill="#8b949e">TBX Event Simulator — Architecture Overview</text>
-  <text x="450" y="1688" text-anchor="middle" font-size="12" fill="#6e7681">Proof of concept · Not connected to real AT&amp;T systems</text>
-
+  <text x="450" y="1838" text-anchor="middle" font-size="13" fill="#8b949e">TBX Event Simulator — Architecture Overview  ·  v1.6.0</text>
+  <text x="450" y="1858" text-anchor="middle" font-size="12" fill="#6e7681">Proof of concept · Not connected to real AT&amp;T systems</text>
 </svg>

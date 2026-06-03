@@ -3,25 +3,73 @@ version: "3.9"
 # ---------------------------------------------------------------------------
 # TBX Event Simulator — Docker Compose
 # ---------------------------------------------------------------------------
-# Runs four services on an isolated bridge network (tbx-net):
+# Runs five services on an isolated bridge network (tbx-net):
 #
-#   rabbitmq   Message broker — receives events from simulator, delivers to API
+#   kafka      Event stream — TBX Oracle publishes order events here;
+#              simulator consumes from topic tbx.order.events
+#   rabbitmq   Message broker — simulator bridges Kafka events here; API consumes
 #   mongodb    Persistence — API stores all OrderEvents; survives restarts
-#   simulator  Event generator — publishes order lifecycle events to RabbitMQ
+#   simulator  Kafka consumer + RabbitMQ publisher — reads tbx.order.events,
+#              forwards to RabbitMQ with SO_LINE.<MILESTONE>.<orderId> routing keys
 #   api        REST API + webhook dispatcher — consumes RabbitMQ, writes MongoDB,
 #              pushes Events API payloads to Power Automate
 #
 # Service startup order is enforced via healthchecks:
-#   simulator waits for rabbitmq  (healthy)
-#   api       waits for rabbitmq  (healthy) + mongodb (healthy)
+#   simulator waits for kafka    (healthy) + rabbitmq (healthy)
+#   api       waits for rabbitmq (healthy) + mongodb  (healthy)
 #
-# This prevents the simulator or API from attempting AMQP/MongoDB connections
-# before the brokers are ready to accept them. Without healthcheck-based
-# depends_on, Docker only waits for the container to start — not for the
-# service inside to be ready.
+# This prevents the simulator or API from attempting connections before the
+# brokers are ready. Without healthcheck-based depends_on, Docker only waits
+# for the container to start — not for the service inside to be ready.
 # ---------------------------------------------------------------------------
 
 services:
+
+  # ---------------------------------------------------------------------------
+  # Kafka (KRaft mode — no Zookeeper required)
+  # ---------------------------------------------------------------------------
+  # Single-node KRaft broker using Confluent Platform 7.6.
+  # KRaft eliminates the Zookeeper dependency: the broker manages its own
+  # metadata using the Raft consensus protocol internally.
+  #
+  # KAFKA_ADVERTISED_LISTENERS uses the Docker service name "kafka" so that
+  # containers on tbx-net can resolve it. External clients (e.g. kafkacat
+  # on the host) connect on port 9092 via EXTERNAL listener on localhost.
+  #
+  # Topic tbx.order.events is created automatically by the simulator on first
+  # connect (auto.create.topics.enable defaults to true).
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: tbx-kafka
+    ports:
+      - "9092:9092"                   # PLAINTEXT — used by simulator inside tbx-net
+      - "9093:9093"                   # Controller listener (KRaft internal)
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk    # stable ID required for KRaft; fixed so volume survives restarts
+    volumes:
+      - kafka_data:/var/lib/kafka/data        # persists topic data and metadata across restarts
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s                       # KRaft needs extra time on first boot to format storage
+    networks:
+      - tbx-net
 
   # ---------------------------------------------------------------------------
   # RabbitMQ 3.13 with Management UI
@@ -106,10 +154,14 @@ services:
     container_name: tbx-simulator
     command: npm run start:simulator
     depends_on:
+      kafka:
+        condition: service_healthy    # wait for Kafka broker to accept connections
       rabbitmq:
-        condition: service_healthy    # wait for broker to be fully ready, not just started
+        condition: service_healthy    # wait for RabbitMQ broker to be fully ready
     environment:
-      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx  # "rabbitmq" = Docker service hostname
+      KAFKA_BROKERS: kafka:9092                                   # "kafka" = Docker service hostname
+      KAFKA_TOPIC: tbx.order.events                               # topic the simulator publishes to and consumes from
+      RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx   # "rabbitmq" = Docker service hostname
       SIMULATOR_INTERVAL_MS: 3000
       SIMULATOR_ORDER_COUNT: 10
     networks:
@@ -139,7 +191,7 @@ services:
     container_name: tbx-api
     command: npm run start:api
     ports:
-      - "3001:3001"                   # REST API — also the ngrok tunnel target
+      - "3001:3001"                   # REST API
     depends_on:
       rabbitmq:
         condition: service_healthy    # wait for broker
@@ -149,6 +201,12 @@ services:
       RABBITMQ_URL: amqp://tbx_user:tbx_pass@rabbitmq:5672/tbx  # Docker internal hostname
       MONGODB_URL: mongodb://mongodb:27017/orderStatusNotifications  # Docker internal hostname
       API_PORT: 3001
+      SELLER_NAME: ${SELLER_NAME:-AT&T TBX}
+      SELLER_BRAND: ${SELLER_BRAND:-telcobuy}
+      API_FORWARD_URL: ${API_FORWARD_URL:-http://localhost:3001}
+      POWER_AUTOMATE_WEBHOOK_URL: ${POWER_AUTOMATE_WEBHOOK_URL:-}
+      MANAGE_SUBSCRIPTIONS_URL: ${MANAGE_SUBSCRIPTIONS_URL:-}
+      API_KEY: ${API_KEY:-}
     networks:
       - tbx-net
 
@@ -160,6 +218,7 @@ services:
 # and MongoDB event data survive container restarts and rebuilds.
 # ---------------------------------------------------------------------------
 volumes:
+  kafka_data:
   rabbitmq_data:
   mongodb_data:
 

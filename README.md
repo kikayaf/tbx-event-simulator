@@ -1,10 +1,11 @@
 # AT&T TBX Order Event Simulator
 
 Proof-of-concept simulation of the TBX order lifecycle event pipeline. Generates
-realistic order events, publishes them through RabbitMQ, and exposes them via a
-REST API aligned to the production **order-status-notifications-api v1.1.3** —
-allowing downstream consumers such as Power Automate to integrate against the
-simulator exactly as they would against the real system.
+realistic order events, streams them through **Apache Kafka**, bridges them into
+**RabbitMQ**, and exposes them via a REST API aligned to the production
+**order-status-notifications-api v1.1.3** — allowing downstream consumers such as
+Power Automate to integrate against the simulator exactly as they would against
+the real system.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and release notes.
 
@@ -14,7 +15,8 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and release notes.
   <img src="architecture.svg" alt="TBX Event Simulator Architecture" width="100%" style="max-width:900px;" />
 </p>
 
-> **ngrok** exposes `localhost:3001` as a public HTTPS URL so Power Automate can reach the API.
+> **Event flow:** Simulator → Kafka (`tbx.order.events`) → RabbitMQ (`wwt.order.milestone.change`) → API → Power Automate
+>
 > Events are persisted to **MongoDB** and survive API restarts.
 
 ## Order Lifecycle Events
@@ -70,7 +72,7 @@ BOOKED ──[DATE_CHANGE?]──> SHIPPED ──> RECEIVED
 # Clone or navigate to this directory
 cd tbx-event-simulator
 
-# Start everything (RabbitMQ + MongoDB + Simulator + API)
+# Start everything (Kafka + RabbitMQ + MongoDB + Simulator + API)
 docker compose up --build
 
 # In another terminal, query the API
@@ -83,8 +85,8 @@ curl http://localhost:3001/api/stats
 ## Local Development (without Docker for app code)
 
 ```bash
-# Start RabbitMQ and MongoDB
-docker compose up rabbitmq mongodb -d
+# Start Kafka, RabbitMQ, and MongoDB
+docker compose up kafka rabbitmq mongodb -d
 
 # Install dependencies
 npm install
@@ -215,6 +217,46 @@ Fired once per subscriber per batch.
 
 ---
 
+## Kafka
+
+Events enter the pipeline via the Kafka topic `tbx.order.events`. The simulator
+publishes each generated `OrderEvent` as a JSON message keyed by `orderId` — this
+preserves per-order event ordering within the single partition. The simulator also
+runs an internal Kafka consumer that reads from the same topic and forwards each
+message into RabbitMQ with the production routing key format.
+
+In a production deployment, the TBX Oracle ERP system would be the Kafka producer;
+in this simulator the event generator plays that role.
+
+### Connection
+
+| Setting | Value |
+|---------|-------|
+| Bootstrap server | `localhost:9092` (host) · `kafka:9092` (Docker internal) |
+| Topic | `tbx.order.events` |
+| Partitions | 1 |
+| Consumer group | `tbx-simulator-bridge` |
+
+### Inspecting messages
+
+```bash
+# List topics
+docker exec tbx-kafka kafka-topics --bootstrap-server localhost:9092 --list
+
+# Check message count (latest offset)
+docker exec tbx-kafka kafka-run-class kafka.tools.GetOffsetShell \
+  --bootstrap-server localhost:9092 --topic tbx.order.events
+
+# Consume messages from the beginning (read-only — does not affect simulator bridge)
+docker exec tbx-kafka kafka-console-consumer \
+  --bootstrap-server localhost:9092 \
+  --topic tbx.order.events \
+  --from-beginning \
+  --max-messages 5
+```
+
+---
+
 ## RabbitMQ
 
 ### Management UI
@@ -318,6 +360,8 @@ Copy `.env.example` to `.env` and configure as needed.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `KAFKA_BROKERS` | `localhost:9092` | Comma-separated Kafka broker addresses |
+| `KAFKA_TOPIC` | `tbx.order.events` | Kafka topic the simulator publishes to and consumes from |
 | `RABBITMQ_URL` | `amqp://tbx_user:tbx_pass@localhost:5672/tbx` | AMQP connection string |
 | `MONGODB_URL` | `mongodb://localhost:27017/orderStatusNotifications` | MongoDB connection string |
 | `SIMULATOR_ORDER_COUNT` | `10` | Number of orders to simulate |
@@ -328,56 +372,10 @@ Copy `.env.example` to `.env` and configure as needed.
 | `API_PORT` | `3001` | REST API listen port |
 | `SELLER_NAME` | `AT&T TBX` | Seller name included in webhook payloads |
 | `SELLER_BRAND` | `telcobuy` | Brand identifier — `telcobuy` or `wwt` |
-| `API_FORWARD_URL` | `http://localhost:3001` | Base URL used to build export links in webhook payloads. Set to your ngrok URL when using Power Automate. |
+| `API_FORWARD_URL` | `http://localhost:3001` | Base URL used to build export links in webhook payloads |
 | `MANAGE_SUBSCRIPTIONS_URL` | (blank) | Optional link included in `emailSettings` of webhook payloads |
 | `API_KEY` | (blank) | If set, all `/api/*` requests require `x-api-key: <value>` header |
 | `POWER_AUTOMATE_WEBHOOK_URL` | (blank) | Power Automate HTTP trigger URL. Leave blank to disable. |
-
----
-
-## Exposing the API Externally with ngrok
-
-By default the API runs on `localhost` and is not reachable by Power Automate.
-ngrok creates a secure public HTTPS tunnel to your local port.
-
-**Documentation:** https://ngrok.com/docs/getting-started/
-
-### Step 1 — Install ngrok
-
-```bash
-curl -s https://ngrok-agent.s3.amazonaws.com/ngrok.asc | sudo tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null
-echo "deb https://ngrok-agent.s3.amazonaws.com buster main" | sudo tee /etc/apt/sources.list.d/ngrok.list
-sudo apt-get update && sudo apt-get install -y ngrok
-```
-
-### Step 2 — Authenticate
-
-```bash
-ngrok config add-authtoken <YOUR_TOKEN>
-```
-
-Get your token at https://dashboard.ngrok.com/get-started/your-authtoken.
-
-### Step 3 — Start the tunnel
-
-```bash
-ngrok http 3001
-```
-
-Copy the `https://` forwarding URL, then update `.env`:
-
-```bash
-API_FORWARD_URL=https://abc123.ngrok-free.app
-POWER_AUTOMATE_WEBHOOK_URL=https://prod-xx.westus.logic.azure.com/workflows/...
-```
-
-Restart the API. The export links embedded in date-change webhook payloads will now
-point to your public ngrok URL.
-
-### Inspect traffic
-
-Open **http://localhost:4040** to see every request through the tunnel, including
-full request/response bodies. You can replay any request directly from this UI.
 
 ---
 
@@ -387,13 +385,13 @@ The API uses a **webhook push** pattern — on each qualifying event it POSTs a
 production-shaped payload to your Power Automate HTTP trigger URL.
 
 ```
-TBX Oracle → RabbitMQ → API ──POST (Events API payload)──▶ Power Automate
-                          │                                        │
-                     ngrok tunnel                      branches on orderStatus
-                     (public URL)                      │
-                                           ┌───────────┴───────────┐
-                                           ▼                       ▼
-                                      SharePoint                 Email
+TBX Oracle → Kafka → Simulator bridges → RabbitMQ → API ──POST (Events API payload)──▶ Power Automate
+                                                                                                │
+                                                                                    branches on orderStatus
+                                                                                                │
+                                                                           ┌────────────────────┴────────────────────┐
+                                                                           ▼                                         ▼
+                                                                      SharePoint                                   Email
 ```
 
 ### Power Automate flow trigger
@@ -530,7 +528,7 @@ After firing a test webhook:
 
 ```
 tbx-event-simulator/
-  docker-compose.yml     — RabbitMQ + MongoDB + Simulator + API containers
+  docker-compose.yml     — Kafka + RabbitMQ + MongoDB + Simulator + API containers
   Dockerfile             — Multi-stage Node build
   package.json
   tsconfig.json
@@ -538,9 +536,11 @@ tbx-event-simulator/
   src/
     types.ts             — OrderStatus enum, MilestoneCode enum, STATUS_TO_MILESTONE
                            map, Events API payload interfaces, RabbitMQ constants
+    kafka.ts             — Kafka Admin (topic provisioning), producer, consumer
     rabbitmq.ts          — Connection manager, production topology, publish/subscribe
     db.ts                — MongoDB models: orderEvents, orderDetail, subscriber, wwtCache
-    simulator.ts         — Event generation engine (publishes SO_LINE.* routing keys)
+    simulator.ts         — Event generation engine; publishes to Kafka; bridges
+                           Kafka → RabbitMQ with SO_LINE.* routing keys
     api.ts               — Express REST API: production + debug endpoints, webhook
 ```
 
@@ -550,8 +550,9 @@ tbx-event-simulator/
 
 - **TypeScript** / Node.js 20+
 - **Express** — REST API
+- **KafkaJS** — Kafka producer, consumer, and Admin client
 - **amqplib** — RabbitMQ client
 - **ExcelJS** — Excel workbook generation (`/export-order-changes/:batchId`)
 - **Mongoose** — MongoDB ODM
 - **dotenv** — Environment variable loading
-- **Docker Compose** — Local infrastructure (RabbitMQ + MongoDB)
+- **Docker Compose** — Local infrastructure (Kafka + RabbitMQ + MongoDB)
