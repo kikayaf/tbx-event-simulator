@@ -21,6 +21,9 @@ import {
   EXCEPTION_STATUSES,
   OrderEvent,
   LineItem,
+  ValidationError,
+  PublishError,
+  ConnectionError,
 } from "./types";
 
 // --- Configuration ---------------------------------------------------------
@@ -30,6 +33,13 @@ const INTERVAL_MS          = parseInt(process.env.SIMULATOR_INTERVAL_MS         
 const EXCEPTION_RATE       = parseFloat(process.env.SIMULATOR_EXCEPTION_RATE     ?? "0.10");
 const DATE_CHANGE_RATE     = parseFloat(process.env.SIMULATOR_DATE_CHANGE_RATE   ?? "0.20");
 const PARTIAL_RECEIVE_RATE = parseFloat(process.env.SIMULATOR_PARTIAL_RECEIVE_RATE ?? "0.15");
+
+/** Maximum consecutive publish failures before the simulator aborts. */
+const MAX_CONSECUTIVE_FAILURES = 5;
+
+/** Maximum times a single event publish is retried before being skipped. */
+const PUBLISH_MAX_RETRIES = 3;
+const PUBLISH_RETRY_BASE_MS = 1_000;
 
 // --- Sample data pools -----------------------------------------------------
 
@@ -94,6 +104,9 @@ const EXCEPTION_MESSAGES: Record<string, { detail: string; code: string }[]> = {
 // --- Helpers ---------------------------------------------------------------
 
 function pick<T>(arr: T[]): T {
+  if (!arr || arr.length === 0) {
+    throw new ValidationError("Cannot pick from an empty array", "arr");
+  }
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
@@ -228,7 +241,15 @@ function buildExceptionEvent(
   customer: { id: string; name: string },
   lineItems: LineItem[]
 ): OrderEvent {
-  const { detail, code } = pick(EXCEPTION_MESSAGES[status]);
+  const messages = EXCEPTION_MESSAGES[status];
+  if (!messages || messages.length === 0) {
+    throw new ValidationError(
+      `No exception messages defined for status: ${status}`,
+      "status",
+      { orderId, status }
+    );
+  }
+  const { detail, code } = pick(messages);
   return {
     ...baseEvent(orderId, status, customer, lineItems),
     exceptionDetail: detail,
@@ -257,6 +278,52 @@ function tryException(stepIndex: number): OrderStatus | null {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+// ---------------------------------------------------------------------------
+// Publish with retry
+// ---------------------------------------------------------------------------
+
+/**
+ * Attempt to publish an event, retrying up to `PUBLISH_MAX_RETRIES` times
+ * on transient failures. Connection errors are re-thrown immediately since
+ * retrying without a live channel is pointless.
+ *
+ * @returns true if the event was published, false if all retries failed.
+ */
+async function publishWithRetry(event: OrderEvent): Promise<boolean> {
+  for (let attempt = 1; attempt <= PUBLISH_MAX_RETRIES; attempt++) {
+    try {
+      await publishEvent(event);
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+
+      // Connection errors are fatal — no point retrying without a channel
+      if (err instanceof ConnectionError) {
+        console.error(
+          `[simulator] Connection error publishing event ${event.eventId}: ${message}`
+        );
+        throw err;
+      }
+
+      console.warn(
+        `[simulator] Publish attempt ${attempt}/${PUBLISH_MAX_RETRIES} failed for event ` +
+        `${event.eventId} (${event.status}): ${message}`
+      );
+
+      if (attempt < PUBLISH_MAX_RETRIES) {
+        const delay = PUBLISH_RETRY_BASE_MS * attempt;
+        await sleep(delay);
+      }
+    }
+  }
+
+  console.error(
+    `[simulator] Failed to publish event ${event.eventId} (${event.status}) ` +
+    `after ${PUBLISH_MAX_RETRIES} attempts — skipping.`
+  );
+  return false;
 }
 
 // --- Simulation loop -------------------------------------------------------
@@ -289,58 +356,134 @@ async function runSimulation(): Promise<void> {
 
   console.log(`[simulator] Created ${orders.length} orders. Starting event emission...\n`);
 
+  let consecutiveFailures = 0;
+
   while (orders.some((o) => !o.finished)) {
     const active = orders.filter((o) => !o.finished);
     const order  = pick(active);
     const status = HAPPY_PATH[order.stepIndex];
 
-    // --- Exception check (terminal) ----------------------------------------
-    const exception = tryException(order.stepIndex);
-    if (exception) {
-      const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+    try {
+      // --- Exception check (terminal) ----------------------------------------
+      const exception = tryException(order.stepIndex);
+      if (exception) {
+        const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
+        const published = await publishWithRetry(evt);
+        if (published) {
+          console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+          consecutiveFailures = 0;
+        } else {
+          consecutiveFailures++;
+          console.error(`[simulator] Skipped exception event for ${order.orderId} (${exception})`);
+        }
+        order.finished = true;
+        await sleep(INTERVAL_MS);
+        continue;
+      }
+
+      // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
+      if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
+        try {
+          const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
+          const published = await publishWithRetry(dateEvt);
+          if (published) {
+            console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+            consecutiveFailures = 0;
+          } else {
+            consecutiveFailures++;
+            console.error(`[simulator] Skipped DATE_CHANGE event for ${order.orderId}`);
+          }
+        } catch (dateErr) {
+          const message = dateErr instanceof Error ? dateErr.message : String(dateErr);
+          console.error(`[simulator] Error building/publishing DATE_CHANGE for ${order.orderId}: ${message}`);
+          // Non-fatal: continue to the main milestone event
+        }
+        await sleep(INTERVAL_MS);
+      }
+
+      // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
+      if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
+        const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
+        const published = await publishWithRetry(evt);
+        if (published) {
+          console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+          consecutiveFailures = 0;
+        } else {
+          consecutiveFailures++;
+          console.error(`[simulator] Skipped PARTIALLY_RECEIVED event for ${order.orderId}`);
+        }
+        order.finished = true;
+        await sleep(INTERVAL_MS);
+        continue;
+      }
+
+      // --- Normal happy-path progression -------------------------------------
+      const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
+      const published = await publishWithRetry(evt);
+      if (published) {
+        console.log(`[event] ${order.orderId}  ${status}`);
+        consecutiveFailures = 0;
+      } else {
+        consecutiveFailures++;
+        console.error(`[simulator] Skipped ${status} event for ${order.orderId}`);
+      }
+
+      order.stepIndex++;
+      if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
+
+    } catch (err) {
+      consecutiveFailures++;
+      const message = err instanceof Error ? err.message : String(err);
+
+      // Connection errors are always fatal — the broker is unreachable
+      if (err instanceof ConnectionError) {
+        console.error(`[simulator] Fatal connection error: ${message}`);
+        throw err;
+      }
+
+      console.error(
+        `[simulator] Unexpected error processing order ${order.orderId} ` +
+        `at step ${order.stepIndex}: ${message}`
+      );
+
+      // Mark the order finished to avoid an infinite loop on a broken order
       order.finished = true;
-      await sleep(INTERVAL_MS);
-      continue;
     }
 
-    // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
-    if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
-      const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
-      await publishEvent(dateEvt);
-      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
-      await sleep(INTERVAL_MS);
+    // Abort if too many consecutive failures — broker may be down
+    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      throw new Error(
+        `[simulator] Aborting: ${consecutiveFailures} consecutive publish failures. ` +
+        "The RabbitMQ broker may be unavailable."
+      );
     }
-
-    // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
-    if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
-      const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
-      order.finished = true;
-      await sleep(INTERVAL_MS);
-      continue;
-    }
-
-    // --- Normal happy-path progression -------------------------------------
-    const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
-    await publishEvent(evt);
-    console.log(`[event] ${order.orderId}  ${status}`);
-
-    order.stepIndex++;
-    if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
 
     await sleep(INTERVAL_MS);
   }
 
   console.log("\n[simulator] All orders completed. Shutting down.");
-  await disconnect();
 }
 
 // --- Entry -----------------------------------------------------------------
 
-runSimulation().catch((err) => {
-  console.error("[simulator] Fatal error:", err);
-  process.exit(1);
-});
+async function main(): Promise<void> {
+  try {
+    await runSimulation();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[simulator] Fatal error:", message);
+    if (err instanceof Error && err.stack) {
+      console.error(err.stack);
+    }
+  } finally {
+    try {
+      await disconnect();
+    } catch (disconnectErr) {
+      const message = disconnectErr instanceof Error ? disconnectErr.message : String(disconnectErr);
+      console.error("[simulator] Error during shutdown:", message);
+    }
+    process.exit(0);
+  }
+}
+
+main();
