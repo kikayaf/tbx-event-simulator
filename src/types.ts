@@ -113,3 +113,72 @@ export const EXCHANGE_NAME       = "tbx.events";
 export const QUEUE_ALL           = "tbx.events.all";
 export const QUEUE_EXCEPTIONS    = "tbx.events.exceptions";
 export const ROUTING_KEY_PREFIX  = "order";
+
+// ---------------------------------------------------------------------------
+// Custom Error Classes
+// ---------------------------------------------------------------------------
+
+/** Error codes for consistent cross-module error identification. */
+export enum ErrorCode {
+  // Connection errors
+  DB_CONNECTION_FAILED     = "DB_CONNECTION_FAILED",
+  DB_OPERATION_FAILED      = "DB_OPERATION_FAILED",
+  MQ_CONNECTION_FAILED     = "MQ_CONNECTION_FAILED",
+  MQ_CHANNEL_CLOSED        = "MQ_CHANNEL_CLOSED",
+  MQ_PUBLISH_FAILED        = "MQ_PUBLISH_FAILED",
+
+  // Validation errors
+  INVALID_EVENT            = "INVALID_EVENT",
+  INVALID_QUERY_PARAM      = "INVALID_QUERY_PARAM",
+  MISSING_REQUIRED_FIELD   = "MISSING_REQUIRED_FIELD",
+
+  // Runtime errors
+  TIMEOUT                  = "TIMEOUT",
+  UNKNOWN                  = "UNKNOWN",
+}
+
+/** Base class for all domain-specific errors in this application. */
+export class AppError extends Error {
+  public readonly code: ErrorCode;
+  public readonly context?: Record<string, unknown>;
+
+  constructor(message: string, code: ErrorCode, context?: Record<string, unknown>) {
+    super(message);
+    this.name    = this.constructor.name;
+    this.code    = code;
+    this.context = context;
+    // Maintain proper prototype chain in transpiled ES5
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+/** Thrown when a database connection or operation fails. */
+export class DatabaseError extends AppError {
+  constructor(message: string, code: ErrorCode = ErrorCode.DB_OPERATION_FAILED, context?: Record<string, unknown>) {
+    super(message, code, context);
+  }
+}
+
+/** Thrown when a RabbitMQ connection, channel, or publish operation fails. */
+export class ConnectionError extends AppError {
+  constructor(message: string, code: ErrorCode = ErrorCode.MQ_CONNECTION_FAILED, context?: Record<string, unknown>) {
+    super(message, code, context);
+  }
+}
+
+/** Thrown when an event fails to publish to the message broker. */
+export class PublishError extends AppError {
+  constructor(message: string, context?: Record<string, unknown>) {
+    super(message, ErrorCode.MQ_PUBLISH_FAILED, context);
+  }
+}
+
+/** Thrown when input validation fails (query params, event fields, etc.). */
+export class ValidationError extends AppError {
+  public readonly field?: string;
+
+  constructor(message: string, field?: string, context?: Record<string, unknown>) {
+    super(message, ErrorCode.INVALID_QUERY_PARAM, context);
+    this.field = field;
+  }
+}

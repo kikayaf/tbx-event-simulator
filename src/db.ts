@@ -6,26 +6,87 @@
 // ---------------------------------------------------------------------------
 
 import mongoose, { Schema, Document, Model } from "mongoose";
-import { OrderEvent, OrderStatus } from "./types";
+import { OrderEvent, OrderStatus, DatabaseError, ErrorCode } from "./types";
+
+// --- Configuration ---------------------------------------------------------
+
+const DB_CONNECT_TIMEOUT_MS = 10_000;  // 10 s per connection attempt
+const DB_MAX_RETRIES        = 5;
+const DB_RETRY_BASE_MS      = 2_000;   // exponential back-off base
 
 // --- Connection ------------------------------------------------------------
 
+/**
+ * Connect to MongoDB with retry logic and exponential back-off.
+ * Throws a `DatabaseError` after all retries are exhausted.
+ */
 export async function connectDB(): Promise<void> {
   const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017/tbx";
 
-  mongoose.connection.on("connected", () =>
-    console.log(`[db] Connected to MongoDB at ${url}`)
-  );
-  mongoose.connection.on("error", (err) =>
-    console.error("[db] MongoDB error:", err)
-  );
+  // Register persistent connection-level event listeners (once only)
+  if (mongoose.connection.listenerCount("connected") === 0) {
+    mongoose.connection.on("connected", () =>
+      console.log(`[db] Connected to MongoDB at ${url}`)
+    );
+    mongoose.connection.on("disconnected", () =>
+      console.warn("[db] MongoDB connection lost")
+    );
+    mongoose.connection.on("reconnected", () =>
+      console.log("[db] MongoDB reconnected")
+    );
+    mongoose.connection.on("error", (err: Error) =>
+      console.error("[db] MongoDB connection error:", err.message)
+    );
+  }
 
-  await mongoose.connect(url);
+  for (let attempt = 1; attempt <= DB_MAX_RETRIES; attempt++) {
+    try {
+      console.log(`[db] Connecting to MongoDB (attempt ${attempt}/${DB_MAX_RETRIES})...`);
+
+      await mongoose.connect(url, {
+        serverSelectionTimeoutMS: DB_CONNECT_TIMEOUT_MS,
+        connectTimeoutMS:         DB_CONNECT_TIMEOUT_MS,
+      });
+
+      // Verify the connection is truly usable
+      if (mongoose.connection.readyState !== 1) {
+        throw new DatabaseError(
+          `MongoDB connection in unexpected state: ${mongoose.connection.readyState}`,
+          ErrorCode.DB_CONNECTION_FAILED,
+          { url, readyState: mongoose.connection.readyState }
+        );
+      }
+
+      console.log("[db] MongoDB connection established successfully.");
+      return;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[db] Connection attempt ${attempt}/${DB_MAX_RETRIES} failed: ${message}`);
+
+      if (attempt === DB_MAX_RETRIES) {
+        throw new DatabaseError(
+          `Failed to connect to MongoDB after ${DB_MAX_RETRIES} attempts: ${message}`,
+          ErrorCode.DB_CONNECTION_FAILED,
+          { url, attempts: DB_MAX_RETRIES }
+        );
+      }
+
+      const delay = Math.min(DB_RETRY_BASE_MS * 2 ** (attempt - 1), 30_000);
+      console.log(`[db] Retrying in ${delay}ms...`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
 }
 
 export async function disconnectDB(): Promise<void> {
-  await mongoose.disconnect();
-  console.log("[db] Disconnected from MongoDB");
+  try {
+    await mongoose.disconnect();
+    console.log("[db] Disconnected from MongoDB");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[db] Error during MongoDB disconnect:", message);
+    // Do not re-throw — disconnect errors should not crash shutdown
+  }
 }
 
 // --- Event Schema ----------------------------------------------------------
@@ -36,8 +97,8 @@ const LineItemSchema = new Schema(
   {
     sku:         { type: String, required: true },
     description: { type: String, required: true },
-    quantity:    { type: Number, required: true },
-    unitPrice:   { type: Number, required: true },
+    quantity:    { type: Number, required: true, min: 0 },
+    unitPrice:   { type: Number, required: true, min: 0 },
   },
   { _id: false }
 );
