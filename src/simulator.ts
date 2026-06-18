@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import "dotenv/config";
+import { EventEmitter } from "events";
 import { v4 as uuid } from "uuid";
 import { connect, publishEvent, disconnect } from "./rabbitmq";
 import {
@@ -90,6 +91,19 @@ const EXCEPTION_MESSAGES: Record<string, { detail: string; code: string }[]> = {
     { detail: "RabbitMQ message broker connection lost",     code: "SYS-004" },
   ],
 };
+
+// --- Simulator event emitter -----------------------------------------------
+// Allows external callers (tests, monitoring) to listen for structured events
+// emitted by the simulator without coupling to console output.
+
+export const simulatorEvents = new EventEmitter();
+
+/** Emitted when a RabbitMQ channel-level error is detected. */
+export interface ChannelErrorEvent {
+  timestamp: string;
+  message:   string;
+  error:     Error;
+}
 
 // --- Helpers ---------------------------------------------------------------
 
@@ -269,6 +283,32 @@ interface ActiveOrder {
   finished:  boolean;
 }
 
+/**
+ * Safely publish an event, wrapping the call in a try-catch so a transient
+ * RabbitMQ error does not crash the entire simulation loop.
+ * Returns true on success, false on failure (already logged).
+ */
+async function safePublish(evt: OrderEvent): Promise<boolean> {
+  try {
+    await publishEvent(evt);
+    return true;
+  } catch (err) {
+    const ts = new Date().toISOString();
+    const error = err instanceof Error ? err : new Error(String(err));
+    console.error(
+      `[simulator] ${ts} — Failed to publish event ${evt.eventId} ` +
+      `(${evt.status} / ${evt.orderId}): ${error.message}`
+    );
+    simulatorEvents.emit("publishError", {
+      timestamp: ts,
+      message:   error.message,
+      error,
+      event:     evt,
+    });
+    return false;
+  }
+}
+
 async function runSimulation(): Promise<void> {
   console.log("==============================================");
   console.log("  AT&T TBX Order Event Simulator");
@@ -277,7 +317,23 @@ async function runSimulation(): Promise<void> {
   console.log(`  Partial-receive rate: ${(PARTIAL_RECEIVE_RATE * 100).toFixed(0)}%`);
   console.log("==============================================\n");
 
-  await connect();
+  const ch = await connect();
+
+  // --- Channel-level error listener ----------------------------------------
+  // amqplib emits 'error' on the channel object when the broker closes it
+  // unexpectedly (e.g. due to a protocol violation or server restart).
+  ch.on("error", (err: Error) => {
+    const ts = new Date().toISOString();
+    console.error(`[rabbitmq] ${ts} — Channel error: ${err.message}`);
+    const payload: ChannelErrorEvent = { timestamp: ts, message: err.message, error: err };
+    simulatorEvents.emit("channelError", payload);
+  });
+
+  ch.on("close", () => {
+    const ts = new Date().toISOString();
+    console.warn(`[rabbitmq] ${ts} — Channel closed unexpectedly`);
+    simulatorEvents.emit("channelClose", { timestamp: ts });
+  });
 
   const orders: ActiveOrder[] = Array.from({ length: ORDER_COUNT }, (_, i) => ({
     orderId:   `ORD-${Date.now()}-${String(i + 1).padStart(4, "0")}`,
@@ -298,8 +354,12 @@ async function runSimulation(): Promise<void> {
     const exception = tryException(order.stepIndex);
     if (exception) {
       const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+      try {
+        await safePublish(evt);
+        console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+      } catch (err) {
+        console.error(`[simulator] Unexpected error building exception event for ${order.orderId}:`, err);
+      }
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -307,26 +367,38 @@ async function runSimulation(): Promise<void> {
 
     // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
     if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
-      const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
-      await publishEvent(dateEvt);
-      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+      try {
+        const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
+        await safePublish(dateEvt);
+        console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+      } catch (err) {
+        console.error(`[simulator] Unexpected error building DATE_CHANGE event for ${order.orderId}:`, err);
+      }
       await sleep(INTERVAL_MS);
     }
 
     // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
     if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
-      const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      try {
+        const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
+        await safePublish(evt);
+        console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      } catch (err) {
+        console.error(`[simulator] Unexpected error building PARTIALLY_RECEIVED event for ${order.orderId}:`, err);
+      }
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
     }
 
     // --- Normal happy-path progression -------------------------------------
-    const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
-    await publishEvent(evt);
-    console.log(`[event] ${order.orderId}  ${status}`);
+    try {
+      const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
+      await safePublish(evt);
+      console.log(`[event] ${order.orderId}  ${status}`);
+    } catch (err) {
+      console.error(`[simulator] Unexpected error building milestone event for ${order.orderId}:`, err);
+    }
 
     order.stepIndex++;
     if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
