@@ -113,3 +113,42 @@ export const EXCHANGE_NAME       = "tbx.events";
 export const QUEUE_ALL           = "tbx.events.all";
 export const QUEUE_EXCEPTIONS    = "tbx.events.exceptions";
 export const ROUTING_KEY_PREFIX  = "order";
+
+// ---------------------------------------------------------------------------
+// AppError — typed operational error for HTTP route handlers
+// ---------------------------------------------------------------------------
+// Usage:
+//   throw new AppError("Invalid pagination parameters", 400);
+//   throw new AppError("Order not found", 404);
+//
+// The centralised error middleware in api.ts distinguishes operational errors
+// (isOperational: true) from unexpected programmer errors so it can respond
+// with the correct HTTP status code rather than always returning 500.
+// ---------------------------------------------------------------------------
+
+export class AppError extends Error {
+  /** HTTP status code to send to the client. */
+  readonly statusCode: number;
+
+  /**
+   * True for expected, user-facing errors (validation failures, 404s, etc.).
+   * False (or absent) for unexpected programmer/infrastructure errors.
+   */
+  readonly isOperational: boolean;
+
+  constructor(message: string, statusCode: number, isOperational = true) {
+    super(message);
+    this.name         = "AppError";
+    this.statusCode   = statusCode;
+    this.isOperational = isOperational;
+
+    // Restore the prototype chain so `instanceof AppError` works after
+    // TypeScript transpilation to ES5.
+    Object.setPrototypeOf(this, new.target.prototype);
+
+    // Capture a clean stack trace (V8 only — no-op on other engines).
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, this.constructor);
+    }
+  }
+}

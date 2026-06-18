@@ -298,8 +298,16 @@ async function runSimulation(): Promise<void> {
     const exception = tryException(order.stepIndex);
     if (exception) {
       const evt = buildExceptionEvent(order.orderId, exception, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+      try {
+        await publishEvent(evt);
+        console.log(`[event] ${order.orderId}  ${exception}  "${evt.exceptionDetail}"`);
+      } catch (err) {
+        console.error(
+          `[simulator] Failed to publish ${exception} event for ${order.orderId}:`,
+          (err as Error).message
+        );
+        // Continue to the next tick — do not crash the whole simulation run.
+      }
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -308,16 +316,32 @@ async function runSimulation(): Promise<void> {
     // --- DATE_CHANGE injection (before SHIPPED, 6-hour digest batch) --------
     if (status === OrderStatus.SHIPPED && Math.random() < DATE_CHANGE_RATE) {
       const dateEvt = buildDateChangeEvent(order.orderId, order.customer, order.lineItems);
-      await publishEvent(dateEvt);
-      console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+      try {
+        await publishEvent(dateEvt);
+        console.log(`[event] ${order.orderId}  DATE_CHANGE  (digest batch)`);
+      } catch (err) {
+        console.error(
+          `[simulator] Failed to publish DATE_CHANGE event for ${order.orderId}:`,
+          (err as Error).message
+        );
+        // Non-fatal — continue without the date-change event.
+      }
       await sleep(INTERVAL_MS);
     }
 
     // --- PARTIALLY_RECEIVED branch (instead of RECEIVED) -------------------
     if (status === OrderStatus.RECEIVED && Math.random() < PARTIAL_RECEIVE_RATE) {
       const evt = buildMilestoneEvent(order.orderId, OrderStatus.PARTIALLY_RECEIVED, order.customer, order.lineItems);
-      await publishEvent(evt);
-      console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      try {
+        await publishEvent(evt);
+        console.log(`[event] ${order.orderId}  PARTIALLY_RECEIVED  (${evt.receivedQuantity}/${evt.confirmedQuantity} units)`);
+      } catch (err) {
+        console.error(
+          `[simulator] Failed to publish PARTIALLY_RECEIVED event for ${order.orderId}:`,
+          (err as Error).message
+        );
+        // Continue — mark the order finished even if the publish failed.
+      }
       order.finished = true;
       await sleep(INTERVAL_MS);
       continue;
@@ -325,8 +349,20 @@ async function runSimulation(): Promise<void> {
 
     // --- Normal happy-path progression -------------------------------------
     const evt = buildMilestoneEvent(order.orderId, status, order.customer, order.lineItems);
-    await publishEvent(evt);
-    console.log(`[event] ${order.orderId}  ${status}`);
+    try {
+      await publishEvent(evt);
+      console.log(`[event] ${order.orderId}  ${status}`);
+    } catch (err) {
+      console.error(
+        `[simulator] Failed to publish ${status} event for ${order.orderId}:`,
+        (err as Error).message
+      );
+      // Continue to the next tick — this order will retry the same step on
+      // the next iteration rather than advancing, which is the safest
+      // recovery strategy (stepIndex is only incremented on success below).
+      await sleep(INTERVAL_MS);
+      continue;
+    }
 
     order.stepIndex++;
     if (order.stepIndex >= HAPPY_PATH.length) order.finished = true;
@@ -337,6 +373,24 @@ async function runSimulation(): Promise<void> {
   console.log("\n[simulator] All orders completed. Shutting down.");
   await disconnect();
 }
+
+// --- Process-level guards --------------------------------------------------
+// These catch errors that escape all other try/catch blocks, ensuring the
+// process always logs the cause and exits cleanly rather than hanging.
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[simulator] Unhandled promise rejection:", reason);
+  disconnect()
+    .catch((e) => console.error("[simulator] Error during disconnect on unhandledRejection:", e))
+    .finally(() => process.exit(1));
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[simulator] Uncaught exception:", err);
+  disconnect()
+    .catch((e) => console.error("[simulator] Error during disconnect on uncaughtException:", e))
+    .finally(() => process.exit(1));
+});
 
 // --- Entry -----------------------------------------------------------------
 

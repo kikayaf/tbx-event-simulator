@@ -10,22 +10,70 @@ import { OrderEvent, OrderStatus } from "./types";
 
 // --- Connection ------------------------------------------------------------
 
-export async function connectDB(): Promise<void> {
+/**
+ * Connect to MongoDB with exponential back-off retry.
+ *
+ * Attempts up to `maxRetries` times (default 10).  Each failed attempt waits
+ * `min(1000 * 2^attempt, 30_000)` ms before the next try so transient startup
+ * delays (e.g. the container not yet ready) don't cause an immediate fatal
+ * crash.
+ *
+ * Lifecycle listeners are registered once so they survive reconnects:
+ *   - "disconnected" — logs a warning; Mongoose will attempt to reconnect.
+ *   - "reconnectFailed" — logs a critical warning; the process should exit.
+ */
+export async function connectDB(maxRetries = 10): Promise<void> {
   const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017/tbx";
 
+  // Register connection-level lifecycle listeners exactly once.
   mongoose.connection.on("connected", () =>
     console.log(`[db] Connected to MongoDB at ${url}`)
   );
   mongoose.connection.on("error", (err) =>
-    console.error("[db] MongoDB error:", err)
+    console.error("[db] MongoDB connection error:", err)
+  );
+  mongoose.connection.on("disconnected", () =>
+    console.warn("[db] MongoDB disconnected — Mongoose will attempt to reconnect")
+  );
+  mongoose.connection.on("reconnectFailed", () =>
+    console.error("[db] MongoDB reconnect failed — all retry attempts exhausted")
   );
 
-  await mongoose.connect(url);
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      console.log(`[db] Connecting to MongoDB (attempt ${attempt}/${maxRetries})...`);
+      await mongoose.connect(url);
+      // "connected" listener above will log success.
+      return;
+    } catch (err) {
+      console.error(
+        `[db] Connection attempt ${attempt}/${maxRetries} failed:`,
+        (err as Error).message
+      );
+      if (attempt === maxRetries) {
+        throw new Error(
+          `[db] Could not connect to MongoDB after ${maxRetries} attempts: ${(err as Error).message}`
+        );
+      }
+      const delayMs = Math.min(1_000 * 2 ** attempt, 30_000);
+      console.log(`[db] Retrying in ${delayMs / 1_000}s...`);
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
 }
 
+/**
+ * Gracefully disconnect from MongoDB.
+ * Errors are caught and logged rather than re-thrown so this is always safe
+ * to call during shutdown sequences.
+ */
 export async function disconnectDB(): Promise<void> {
-  await mongoose.disconnect();
-  console.log("[db] Disconnected from MongoDB");
+  try {
+    await mongoose.disconnect();
+    console.log("[db] Disconnected from MongoDB");
+  } catch (err) {
+    console.error("[db] Error while disconnecting from MongoDB:", (err as Error).message);
+  }
 }
 
 // --- Event Schema ----------------------------------------------------------
